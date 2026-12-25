@@ -1,0 +1,11 @@
+[package]
+name = "corvnox-window"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100.0"
+license = "GPL-3.0-or-later"
+description = "Desktop GUI host for Corvnox Terminal"
+publish = false
+
+[dependencies]
+winit.workspace = true
