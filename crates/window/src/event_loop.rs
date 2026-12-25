@@ -47,9 +47,7 @@ impl ApplicationHandler for DesktopApp {
             .as_ref()
             .is_some_and(|window| window.id() == window_id);
 
-        if is_current_window
-            && matches!(event, WindowEvent::CloseRequested)
-        {
+        if is_current_window && matches!(event, WindowEvent::CloseRequested) {
             event_loop.exit();
         }
     }
