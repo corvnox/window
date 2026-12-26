@@ -30,11 +30,11 @@ struct Desktop {
 impl Desktop {
     fn new(
         event_loop: &ActiveEventLoop,
-        config: &crate::config::WindowConfig,
+        config: &crate::config::Config,
     ) -> Result<Self, Box<dyn Error>> {
         let attributes = Window::default_attributes()
-            .with_title(&config.title)
-            .with_inner_size(LogicalSize::new(config.width, config.height))
+            .with_title(&config.window.title)
+            .with_inner_size(LogicalSize::new(config.window.width, config.window.height))
             .with_min_inner_size(LogicalSize::new(480, 300))
             .with_resizable(true);
 
@@ -53,7 +53,7 @@ impl Desktop {
             .env("TERM", "xterm-256color")
             .size(PtySize::new(grid.1, grid.0));
 
-        let session = SessionBridge::spawn(spec)?;
+        let session = SessionBridge::spawn_with_colors(spec, config.theme.colors())?;
 
         window.request_redraw();
 
@@ -138,7 +138,7 @@ impl ApplicationHandler for DesktopApp {
             return;
         }
 
-        match Desktop::new(event_loop, &self.config.window) {
+        match Desktop::new(event_loop, &self.config) {
             Ok(desktop) => self.desktop = Some(desktop),
             Err(error) => self.fail(event_loop, error),
         }

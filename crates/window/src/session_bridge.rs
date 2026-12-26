@@ -9,8 +9,16 @@ pub(crate) struct SessionBridge {
 }
 
 impl SessionBridge {
+    #[cfg(test)]
     pub(crate) fn spawn(spec: SpawnSpec) -> Result<Self, SessionError> {
-        let host = SessionHost::spawn(&UnixBackend::new(), spec)?;
+        Self::spawn_with_colors(spec, corvnox_session::TerminalColors::default())
+    }
+
+    pub(crate) fn spawn_with_colors(
+        spec: SpawnSpec,
+        colors: corvnox_session::TerminalColors,
+    ) -> Result<Self, SessionError> {
+        let host = SessionHost::spawn_with_colors(&UnixBackend::new(), spec, colors)?;
         Ok(Self { host })
     }
 
@@ -86,6 +94,39 @@ mod tests {
 
         let renderer = SoftwareRenderer::new(CellMetrics::DEFAULT);
         let _frame = renderer.render(session.pane().terminal())?;
+
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod theme_tests {
+    use super::SessionBridge;
+    use corvnox_platform::{PtySize, SpawnSpec};
+    use corvnox_render::{CellMetrics, Rgb8, SoftwareRenderer};
+    use corvnox_session::TerminalColors;
+
+    #[test]
+    fn configured_background_reaches_renderer() -> Result<(), Box<dyn std::error::Error>> {
+        let background = Rgb8::new(21, 21, 33);
+
+        let spec = SpawnSpec::new("/bin/sh")
+            .arg("-c")
+            .arg("exit 0")
+            .size(PtySize::new(4, 8));
+
+        let session = SessionBridge::spawn_with_colors(
+            spec,
+            TerminalColors {
+                background: Some(background),
+                ..TerminalColors::default()
+            },
+        )?;
+
+        let renderer = SoftwareRenderer::new(CellMetrics::DEFAULT);
+        let frame = renderer.render(session.pane().terminal())?;
+
+        assert_eq!(frame.pixel(16, 16), Some(background));
 
         Ok(())
     }

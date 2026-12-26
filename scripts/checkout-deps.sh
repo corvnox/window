@@ -11,7 +11,7 @@ fail() {
 }
 
 for repo in libs kernel input platform session render; do
-    rev=$(awk -v name="$repo" '$1 == name && NF == 2 {print $2}' "$root/deps.lock")
+    rev=$(awk -v name="$repo" '$1 == name && NF == 3 {print $2}' "$root/deps.lock")
 
     case "$rev" in
         ''|*[!0-9a-f]*)
@@ -21,10 +21,15 @@ for repo in libs kernel input platform session render; do
 
     [ "${#rev}" -eq 40 ] || fail "Invalid SHA for $repo"
 
+    owner=$(awk -v name="$repo" '$1 == name && NF == 3 {print $3}' "$root/deps.lock")
+    case "$owner" in
+        ''|*[!A-Za-z0-9-]*) fail "Invalid owner for $repo";;
+    esac
+
     dir="$root/../$repo"
 
     if [ ! -e "$dir" ]; then
-        git clone --no-checkout "https://github.com/corvnox/$repo.git" "$dir"
+        git clone --no-checkout "https://github.com/$owner/$repo.git" "$dir"
         git -C "$dir" checkout --detach "$rev"
     fi
 

@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+mod theme;
+
 use serde::Deserialize;
 use std::{env, error::Error, fs, io, path::PathBuf};
 
@@ -7,6 +9,7 @@ use std::{env, error::Error, fs, io, path::PathBuf};
 #[serde(default, deny_unknown_fields)]
 pub(crate) struct Config {
     pub(crate) window: WindowConfig,
+    pub(crate) theme: theme::ThemeConfig,
 }
 
 #[derive(Debug, Deserialize)]
