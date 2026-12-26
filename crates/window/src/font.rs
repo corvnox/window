@@ -9,6 +9,7 @@ type GlyphKey = (char, u32, u32, bool);
 
 pub(crate) struct ScalableFont {
     face: Font,
+    fallbacks: Vec<Font>,
     pixels: f32,
     baseline: i32,
     cache: HashMap<GlyphKey, Vec<u8>>,
@@ -23,16 +24,12 @@ impl ScalableFont {
             ));
         };
 
-        let mut bytes = Vec::new();
-        fs::File::open(path)?
-            .take(32 * 1024 * 1024 + 1)
-            .read_to_end(&mut bytes)?;
-
-        if bytes.len() > 32 * 1024 * 1024 {
-            return Err("Font file too large".into());
-        }
-
-        let face = Font::from_bytes(bytes, FontSettings::default())?;
+        let face = read_face(path)?;
+        let fallbacks = config
+            .fallback_paths
+            .iter()
+            .map(|path| read_face(path))
+            .collect::<Result<Vec<_>, _>>()?;
         let pixels = config.size as f32;
         let line = face
             .horizontal_line_metrics(pixels)
@@ -57,6 +54,7 @@ impl ScalableFont {
             metrics,
             Some(Self {
                 face,
+                fallbacks,
                 pixels,
                 baseline: baseline as i32,
                 cache: HashMap::new(),
@@ -65,15 +63,39 @@ impl ScalableFont {
     }
 
     fn make_mask(&self, ch: char, width: u32, height: u32, bold: bool) -> Option<Vec<u8>> {
-        let bounds = self.face.metrics(ch, self.pixels);
+        let (face, fallback) = if self.face.has_glyph(ch) {
+            (&self.face, false)
+        } else {
+            (self.fallbacks.iter().find(|f| f.has_glyph(ch))?, true)
+        };
+
+        let mut pixels = self.pixels;
+        if fallback {
+            let nominal = face.metrics(ch, pixels);
+            let scale = (width as f32 / nominal.width.max(1) as f32)
+                .min(height as f32 / nominal.height.max(1) as f32)
+                .min(width as f32 / nominal.advance_width.max(1.0))
+                .min(1.0);
+            pixels = (pixels * scale).max(1.0);
+        }
+
+        let bounds = face.metrics(ch, pixels);
         if bounds.width > 512 || bounds.height > 512 {
             return None;
         }
 
-        let (glyph, bitmap) = self.face.rasterize(ch, self.pixels);
+        let (glyph, bitmap) = face.rasterize(ch, pixels);
         let mut mask = vec![0_u8; (width * height) as usize];
         let left = glyph.xmin + (width as i32 - glyph.advance_width.round() as i32) / 2;
         let top = self.baseline - glyph.ymin - glyph.height as i32;
+        let (left, top) = if fallback {
+            (
+                (width as i32 - glyph.width as i32) / 2,
+                top.clamp(0, (height as i32 - glyph.height as i32).max(0)),
+            )
+        } else {
+            (left, top)
+        };
 
         for sy in 0..glyph.height {
             for sx in 0..glyph.width {
@@ -102,13 +124,7 @@ impl GlyphRasterizer for ScalableFont {
         let mut chars = text.chars();
         let ch = chars.next()?;
 
-        if chars.next().is_some()
-            || !self.face.has_glyph(ch)
-            || width == 0
-            || height == 0
-            || width > 256
-            || height > 128
-        {
+        if chars.next().is_some() || width == 0 || height == 0 || width > 256 || height > 128 {
             return None;
         }
 
@@ -124,4 +140,17 @@ impl GlyphRasterizer for ScalableFont {
 
         self.cache.get(&key).map(Vec::as_slice)
     }
+}
+
+fn read_face(path: &std::path::Path) -> Result<Font, Box<dyn Error>> {
+    let mut bytes = Vec::new();
+    fs::File::open(path)?
+        .take(32 * 1024 * 1024 + 1)
+        .read_to_end(&mut bytes)?;
+
+    if bytes.len() > 32 * 1024 * 1024 {
+        return Err("Font file too large".into());
+    }
+
+    Ok(Font::from_bytes(bytes, FontSettings::default())?)
 }

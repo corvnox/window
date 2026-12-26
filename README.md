@@ -45,3 +45,14 @@ integrada. El tamaño y los márgenes se expresan en píxeles.
 
 The deps.lock file pins repository revisions and their owners.
 El archivo deps.lock fija las revisiones y sus propietarios.
+
+### Fallback fonts / Fuentes alternativas
+
+Optional setting under the [font] section:
+
+    fallback_paths = ["/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf"]
+
+Up to four installed fallback fonts can be configured using absolute paths.
+
+Se pueden configurar hasta cuatro fuentes alternativas instaladas
+mediante rutas absolutas.
