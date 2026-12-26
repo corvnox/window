@@ -4,3 +4,17 @@ resolver = "3"
 
 [workspace.dependencies]
 winit = "=0.30.13"
+softbuffer = { version = "=0.4.8", default-features = false, features = ["x11", "x11-dlopen", "wayland", "wayland-dlopen"] }
+corvnox-session = { path = "../session" }
+corvnox-render = { path = "../render" }
+corvnox-platform = { path = "../platform" }
+corvnox-input = { path = "../input" }
+corvnox-types = { path = "../libs/types" }
+
+[patch."https://github.com/corvnox/kernel"]
+corvnox-kernel = { path = "../kernel" }
+
+[patch."https://github.com/corvnox/libs"]
+corvnox-types = { path = "../libs/types" }
+corvnox-text = { path = "../libs/text" }
+corvnox-vt = { path = "../libs/vt" }

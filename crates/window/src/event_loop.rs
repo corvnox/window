@@ -1,38 +1,142 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use winit::{
-    application::ApplicationHandler,
-    dpi::LogicalSize,
-    error::OsError,
-    event::WindowEvent,
-    event_loop::{ActiveEventLoop, ControlFlow, EventLoop},
-    window::{Window, WindowId},
-};
+use std::error::Error;
+use std::rc::Rc;
+use std::time::{Duration, Instant};
 
-#[derive(Default)]
-struct DesktopApp {
-    window: Option<Window>,
-    startup_error: Option<OsError>,
+use corvnox_platform::{PtySize, SpawnSpec};
+use corvnox_render::{CellMetrics, SoftwareRenderer};
+
+use winit::application::ApplicationHandler;
+use winit::dpi::{LogicalSize, PhysicalSize};
+use winit::event::WindowEvent;
+use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
+use winit::keyboard::ModifiersState;
+use winit::window::{Window, WindowId};
+
+use crate::display::Display;
+use crate::keyboard;
+use crate::session_bridge::SessionBridge;
+
+struct Desktop {
+    window: Rc<Window>,
+    display: Display,
+    session: SessionBridge,
+    renderer: SoftwareRenderer,
+    grid: (u16, u16),
+    modifiers: ModifiersState,
 }
 
-impl ApplicationHandler for DesktopApp {
-    fn resumed(&mut self, event_loop: &ActiveEventLoop) {
-        if self.window.is_some() {
-            return;
-        }
-
+impl Desktop {
+    fn new(event_loop: &ActiveEventLoop) -> Result<Self, Box<dyn Error>> {
         let attributes = Window::default_attributes()
             .with_title("Corvnox Terminal")
             .with_inner_size(LogicalSize::new(960, 600))
             .with_min_inner_size(LogicalSize::new(480, 300))
             .with_resizable(true);
 
-        match event_loop.create_window(attributes) {
-            Ok(window) => self.window = Some(window),
-            Err(error) => {
-                self.startup_error = Some(error);
-                event_loop.exit();
-            }
+        let window = Rc::new(event_loop.create_window(attributes)?);
+        let display = Display::new(Rc::clone(&window))?;
+
+        let grid = grid_size(window.inner_size());
+
+        let shell = std::env::var("SHELL")
+            .ok()
+            .filter(|value| !value.is_empty())
+            .unwrap_or_else(|| "/bin/sh".into());
+
+        let spec = SpawnSpec::new(shell.as_str())
+            .arg("-i")
+            .env("TERM", "xterm-256color")
+            .size(PtySize::new(grid.1, grid.0));
+
+        let session = SessionBridge::spawn(spec)?;
+
+        window.request_redraw();
+
+        Ok(Self {
+            window,
+            display,
+            session,
+            renderer: SoftwareRenderer::new(CellMetrics::DEFAULT),
+            grid,
+            modifiers: ModifiersState::empty(),
+        })
+    }
+
+    fn resize(&mut self, size: PhysicalSize<u32>) -> Result<(), Box<dyn Error>> {
+        if size.width == 0 || size.height == 0 {
+            return Ok(());
+        }
+
+        let grid = grid_size(size);
+
+        if grid != self.grid {
+            self.session.resize(grid.0, grid.1)?;
+            self.grid = grid;
+        }
+
+        self.window.request_redraw();
+        Ok(())
+    }
+
+    fn draw(&mut self) -> Result<(), Box<dyn Error>> {
+        let size = self.window.inner_size();
+
+        if size.width == 0 || size.height == 0 {
+            return Ok(());
+        }
+
+        let frame = self.renderer.render(self.session.pane().terminal())?;
+
+        self.window.pre_present_notify();
+        self.display.present(&frame, size)?;
+
+        Ok(())
+    }
+
+    fn pump(&mut self) -> Result<bool, Box<dyn Error>> {
+        let report = self.session.pump()?;
+
+        if report.output_bytes > 0 {
+            self.window.request_redraw();
+        }
+
+        Ok(report.eof && report.exit.is_some())
+    }
+}
+
+fn grid_size(size: PhysicalSize<u32>) -> (u16, u16) {
+    let metrics = CellMetrics::DEFAULT;
+
+    let cols = (size.width / metrics.cell_width()).clamp(1, 256);
+    let rows = (size.height / metrics.cell_height()).clamp(1, 128);
+
+    (cols as u16, rows as u16)
+}
+
+#[derive(Default)]
+struct DesktopApp {
+    desktop: Option<Desktop>,
+    error: Option<Box<dyn Error>>,
+}
+
+impl DesktopApp {
+    fn fail(&mut self, event_loop: &ActiveEventLoop, error: Box<dyn Error>) {
+        self.error = Some(error);
+        event_loop.exit();
+    }
+}
+
+impl ApplicationHandler for DesktopApp {
+    fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+        if self.desktop.is_some() {
+            return;
+        }
+
+        match Desktop::new(event_loop) {
+            Ok(desktop) => self.desktop = Some(desktop),
+            Err(error) => self.fail(event_loop, error),
         }
     }
 
@@ -42,26 +146,79 @@ impl ApplicationHandler for DesktopApp {
         window_id: WindowId,
         event: WindowEvent,
     ) {
-        let is_current_window = self
-            .window
-            .as_ref()
-            .is_some_and(|window| window.id() == window_id);
+        let Some(desktop) = self.desktop.as_mut() else {
+            return;
+        };
 
-        if is_current_window && matches!(event, WindowEvent::CloseRequested) {
-            event_loop.exit();
+        if desktop.window.id() != window_id {
+            return;
+        }
+
+        let result = match event {
+            WindowEvent::CloseRequested => {
+                event_loop.exit();
+                Ok(())
+            }
+
+            WindowEvent::Resized(size) => desktop.resize(size),
+
+            WindowEvent::RedrawRequested => desktop.draw(),
+
+            WindowEvent::ModifiersChanged(modifiers) => {
+                desktop.modifiers = modifiers.state();
+                Ok(())
+            }
+
+            WindowEvent::Focused(false) => {
+                desktop.modifiers = ModifiersState::empty();
+                Ok(())
+            }
+
+            WindowEvent::KeyboardInput { event, .. } => {
+                if let Some(key) = keyboard::translate(&event, desktop.modifiers) {
+                    desktop
+                        .session
+                        .send_key(&key)
+                        .map_err(|error| Box::new(error) as Box<dyn Error>)
+                } else {
+                    Ok(())
+                }
+            }
+
+            _ => Ok(()),
+        };
+
+        if let Err(error) = result {
+            self.fail(event_loop, error);
+        }
+    }
+
+    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        let Some(desktop) = self.desktop.as_mut() else {
+            return;
+        };
+
+        match desktop.pump() {
+            Ok(true) => event_loop.exit(),
+            Ok(false) => {
+                event_loop.set_control_flow(ControlFlow::WaitUntil(
+                    Instant::now() + Duration::from_millis(16),
+                ));
+            }
+            Err(error) => self.fail(event_loop, error),
         }
     }
 }
 
-pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
+pub(crate) fn run() -> Result<(), Box<dyn Error>> {
     let event_loop = EventLoop::new()?;
     event_loop.set_control_flow(ControlFlow::Wait);
 
     let mut app = DesktopApp::default();
     event_loop.run_app(&mut app)?;
 
-    if let Some(error) = app.startup_error {
-        return Err(error.into());
+    if let Some(error) = app.error {
+        return Err(error);
     }
 
     Ok(())

@@ -2,7 +2,10 @@
 
 #![forbid(unsafe_code)]
 
+mod display;
 mod event_loop;
+mod keyboard;
+mod session_bridge;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     event_loop::run()

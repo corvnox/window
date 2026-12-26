@@ -9,3 +9,12 @@ publish = false
 
 [dependencies]
 winit.workspace = true
+corvnox-session.workspace = true
+corvnox-render.workspace = true
+
+corvnox-platform.workspace = true
+corvnox-input.workspace = true
+
+softbuffer.workspace = true
+
+corvnox-types.workspace = true
