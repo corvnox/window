@@ -28,10 +28,13 @@ struct Desktop {
 }
 
 impl Desktop {
-    fn new(event_loop: &ActiveEventLoop) -> Result<Self, Box<dyn Error>> {
+    fn new(
+        event_loop: &ActiveEventLoop,
+        config: &crate::config::WindowConfig,
+    ) -> Result<Self, Box<dyn Error>> {
         let attributes = Window::default_attributes()
-            .with_title("Corvnox Terminal")
-            .with_inner_size(LogicalSize::new(960, 600))
+            .with_title(&config.title)
+            .with_inner_size(LogicalSize::new(config.width, config.height))
             .with_min_inner_size(LogicalSize::new(480, 300))
             .with_resizable(true);
 
@@ -117,6 +120,7 @@ fn grid_size(size: PhysicalSize<u32>) -> (u16, u16) {
 
 #[derive(Default)]
 struct DesktopApp {
+    config: crate::config::Config,
     desktop: Option<Desktop>,
     error: Option<Box<dyn Error>>,
 }
@@ -134,7 +138,7 @@ impl ApplicationHandler for DesktopApp {
             return;
         }
 
-        match Desktop::new(event_loop) {
+        match Desktop::new(event_loop, &self.config.window) {
             Ok(desktop) => self.desktop = Some(desktop),
             Err(error) => self.fail(event_loop, error),
         }
@@ -214,7 +218,10 @@ pub(crate) fn run() -> Result<(), Box<dyn Error>> {
     let event_loop = EventLoop::new()?;
     event_loop.set_control_flow(ControlFlow::Wait);
 
-    let mut app = DesktopApp::default();
+    let mut app = DesktopApp {
+        config: crate::config::Config::load()?,
+        ..DesktopApp::default()
+    };
     event_loop.run_app(&mut app)?;
 
     if let Some(error) = app.error {

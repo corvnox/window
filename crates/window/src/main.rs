@@ -2,6 +2,7 @@
 
 #![forbid(unsafe_code)]
 
+mod config;
 mod display;
 mod event_loop;
 mod keyboard;
