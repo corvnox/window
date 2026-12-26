@@ -5,6 +5,7 @@
 mod config;
 mod display;
 mod event_loop;
+mod font;
 mod keyboard;
 mod session_bridge;
 

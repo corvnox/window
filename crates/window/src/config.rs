@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+mod font;
 mod theme;
+pub(crate) use font::FontConfig;
 
 use serde::Deserialize;
 use std::{env, error::Error, fs, io, path::PathBuf};
@@ -9,6 +11,7 @@ use std::{env, error::Error, fs, io, path::PathBuf};
 #[serde(default, deny_unknown_fields)]
 pub(crate) struct Config {
     pub(crate) window: WindowConfig,
+    pub(crate) font: FontConfig,
     pub(crate) theme: theme::ThemeConfig,
 }
 
@@ -64,6 +67,7 @@ impl Config {
             return Err("Window dimensions out of range".into());
         }
 
+        config.font.validate()?;
         Ok(config)
     }
 }

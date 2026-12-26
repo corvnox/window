@@ -13,3 +13,35 @@ Utiliza los repositorios hermanos con revisiones fijadas para compilar en Linux.
 
 The Rust toolchain is defined in rust-toolchain.toml.
 La versión de Rust está definida en rust-toolchain.toml.
+
+## Window configuration / Configuración de ventana
+
+Configuration file / Archivo de configuración:
+
+    ~/.config/corvnox/corvnox.toml
+
+Example / Ejemplo:
+
+    [window]
+    title = "Corvnox Terminal"
+    width = 800
+    height = 480
+
+    [theme]
+    background = "#151521"
+    foreground = "#E4E2F0"
+    cursor = "#C4A7E7"
+
+    [font]
+    path = "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf"
+    size = 18
+    padding = 12
+
+The font path is optional. Without it, the built-in bitmap font is used.
+Font size and padding are expressed in pixels.
+
+La ruta de la fuente es opcional. Si no se indica, se utiliza la fuente
+integrada. El tamaño y los márgenes se expresan en píxeles.
+
+The deps.lock file pins repository revisions and their owners.
+El archivo deps.lock fija las revisiones y sus propietarios.

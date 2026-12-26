@@ -23,6 +23,7 @@ struct Desktop {
     display: Display,
     session: SessionBridge,
     renderer: SoftwareRenderer,
+    font: Option<crate::font::ScalableFont>,
     grid: (u16, u16),
     modifiers: ModifiersState,
 }
@@ -32,6 +33,7 @@ impl Desktop {
         event_loop: &ActiveEventLoop,
         config: &crate::config::Config,
     ) -> Result<Self, Box<dyn Error>> {
+        let (metrics, font) = crate::font::ScalableFont::load(&config.font)?;
         let attributes = Window::default_attributes()
             .with_title(&config.window.title)
             .with_inner_size(LogicalSize::new(config.window.width, config.window.height))
@@ -41,7 +43,7 @@ impl Desktop {
         let window = Rc::new(event_loop.create_window(attributes)?);
         let display = Display::new(Rc::clone(&window))?;
 
-        let grid = grid_size(window.inner_size());
+        let grid = grid_size(window.inner_size(), metrics);
 
         let shell = std::env::var("SHELL")
             .ok()
@@ -61,7 +63,8 @@ impl Desktop {
             window,
             display,
             session,
-            renderer: SoftwareRenderer::new(CellMetrics::DEFAULT),
+            renderer: SoftwareRenderer::new(metrics),
+            font,
             grid,
             modifiers: ModifiersState::empty(),
         })
@@ -72,7 +75,7 @@ impl Desktop {
             return Ok(());
         }
 
-        let grid = grid_size(size);
+        let grid = grid_size(size, self.renderer.metrics());
 
         if grid != self.grid {
             self.session.resize(grid.0, grid.1)?;
@@ -90,7 +93,11 @@ impl Desktop {
             return Ok(());
         }
 
-        let frame = self.renderer.render(self.session.pane().terminal())?;
+        let terminal = self.session.pane().terminal();
+        let frame = match self.font.as_mut() {
+            Some(font) => self.renderer.render_with_font(terminal, font)?,
+            None => self.renderer.render(terminal)?,
+        };
 
         self.window.pre_present_notify();
         self.display.present(&frame, size)?;
@@ -109,12 +116,12 @@ impl Desktop {
     }
 }
 
-fn grid_size(size: PhysicalSize<u32>) -> (u16, u16) {
-    let metrics = CellMetrics::DEFAULT;
-
-    let cols = (size.width / metrics.cell_width()).clamp(1, 256);
-    let rows = (size.height / metrics.cell_height()).clamp(1, 128);
-
+fn grid_size(size: PhysicalSize<u32>, metrics: CellMetrics) -> (u16, u16) {
+    let padding = metrics.padding().saturating_mul(2);
+    let width = size.width.saturating_sub(padding);
+    let height = size.height.saturating_sub(padding);
+    let cols = (width / metrics.cell_width()).clamp(1, 256);
+    let rows = (height / metrics.cell_height()).clamp(1, 128);
     (cols as u16, rows as u16)
 }
 
@@ -229,4 +236,23 @@ pub(crate) fn run() -> Result<(), Box<dyn Error>> {
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod grid_tests {
+    use super::*;
+
+    #[test]
+    fn grid_respects_padding() {
+        let metrics = CellMetrics::new(10, 20, 12).unwrap();
+        assert_eq!(grid_size(PhysicalSize::new(480, 300), metrics), (45, 13));
+    }
+
+    #[test]
+    fn grid_preserves_minimum_size() {
+        assert_eq!(
+            grid_size(PhysicalSize::new(1, 1), CellMetrics::DEFAULT),
+            (1, 1)
+        );
+    }
 }
