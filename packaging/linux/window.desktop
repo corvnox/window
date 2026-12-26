@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Corvnox Terminal
+Comment=Modular terminal host
+Exec=window
+Terminal=false
+Categories=System;TerminalEmulator;
+StartupNotify=true

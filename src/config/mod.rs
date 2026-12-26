@@ -1,0 +1,469 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! TOML window configuration: window, UI chrome, font and theme values.
+//!
+//! File path: `$XDG_CONFIG_HOME/corvnox/window.conf` or
+//! `$HOME/.config/corvnox/window.conf` (TOML syntax). Missing file uses
+//! defaults; unknown keys, invalid numbers/colors and out-of-range values are
+//! rejected with typed errors.
+//!
+//! Top-level window keys: `cell_width`, `cell_height`, `padding`,
+//! `initial_cols`, `initial_rows`, `title`, `scrollback_lines`,
+//! `titlebar_mode`, `opacity`, the deprecated `use_system_font` alias, and the
+//! `[font]`, `[ui]` (including `skin` and `[ui.modules]`) and `[theme]` tables.
+
+use std::fmt;
+use std::path::{Path, PathBuf};
+
+pub mod reload;
+mod theme;
+mod ui;
+
+use serde::{Deserialize, Serialize};
+
+pub use corvnox_skins::{ModuleId, ModuleSet, SkinId};
+pub use reload::{ConfigReloader, ConfigWatcher, ReloadEvent, ReloadResult};
+pub use theme::{ThemeConfig, ThemePreset};
+pub use ui::{FontConfig, ModuleConfig, TitlebarMode, UiConfig};
+
+/// Configuration load/parse/validation failure.
+#[derive(Debug)]
+pub struct ConfigError {
+    message: String,
+}
+
+impl ConfigError {
+    pub(crate) fn new(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+        }
+    }
+}
+
+impl fmt::Display for ConfigError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for ConfigError {}
+
+/// Window-local configuration applied by the desktop host.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct WindowConfig {
+    /// Fallback cell width in logical pixels (used without a system font).
+    pub cell_width: u32,
+    /// Fallback cell height in logical pixels (used without a system font).
+    pub cell_height: u32,
+    /// Terminal surface padding in logical pixels (all sides).
+    pub padding: u32,
+    /// Initial terminal columns.
+    pub initial_cols: u32,
+    /// Initial terminal rows.
+    pub initial_rows: u32,
+    /// Window title (non-empty, no control characters).
+    pub title: String,
+    /// Scrollback lines requested for sessions.
+    pub scrollback_lines: usize,
+    /// Chrome dimensions.
+    pub ui: UiConfig,
+    /// Theme preset selection and resolved color tokens.
+    pub theme: ThemeConfig,
+    /// System font options.
+    pub font: FontConfig,
+    /// Deprecated top-level alias for `[font].use_system`; when present it
+    /// overrides the `[font]` value.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub use_system_font: Option<bool>,
+    /// Window decoration strategy.
+    pub titlebar_mode: TitlebarMode,
+    /// Window opacity in `0.2..=1.0`; values below 1.0 request a transparent
+    /// window and are applied through the surface alpha mode when supported.
+    pub opacity: f32,
+}
+
+impl Default for WindowConfig {
+    fn default() -> Self {
+        Self {
+            cell_width: 8,
+            cell_height: 16,
+            padding: 0,
+            initial_cols: 120,
+            initial_rows: 36,
+            title: "Corvnox Terminal".to_owned(),
+            scrollback_lines: 10_000,
+            ui: UiConfig::default(),
+            theme: ThemeConfig::default(),
+            font: FontConfig::default(),
+            use_system_font: None,
+            titlebar_mode: TitlebarMode::Native,
+            opacity: 1.0,
+        }
+    }
+}
+
+impl WindowConfig {
+    /// Pixel size of the initial grid including terminal padding.
+    #[must_use]
+    pub fn initial_size(&self) -> (u32, u32) {
+        let pad = self.padding.saturating_mul(2);
+        (
+            self.initial_cols
+                .saturating_mul(self.cell_width)
+                .saturating_add(pad),
+            self.initial_rows
+                .saturating_mul(self.cell_height)
+                .saturating_add(pad),
+        )
+    }
+
+    /// Effective system-font preference (`use_system_font` alias wins).
+    #[must_use]
+    pub fn system_font_enabled(&self) -> bool {
+        self.use_system_font.unwrap_or(self.font.use_system)
+    }
+
+    /// Updates the effective system-font preference, clearing the alias.
+    pub fn set_system_font(&mut self, enabled: bool) {
+        self.use_system_font = None;
+        self.font.use_system = enabled;
+    }
+
+    /// Parses and validates a TOML document.
+    pub fn parse(text: &str) -> Result<Self, ConfigError> {
+        let config: Self = toml::from_str(text)
+            .map_err(|error| ConfigError::new(format!("invalid TOML: {error}")))?;
+        config.validate()?;
+        Ok(config)
+    }
+
+    /// Validates all cross-field invariants without touching the filesystem.
+    pub fn validate(&self) -> Result<(), ConfigError> {
+        let checks: [(&str, u64, u64, u64); 8] = [
+            ("cell_width", self.cell_width.into(), 1, 256),
+            ("cell_height", self.cell_height.into(), 1, 256),
+            ("padding", self.padding.into(), 0, 1024),
+            ("initial_cols", self.initial_cols.into(), 1, 4096),
+            ("initial_rows", self.initial_rows.into(), 1, 2048),
+            (
+                "scrollback_lines",
+                self.scrollback_lines as u64,
+                0,
+                1_000_000,
+            ),
+            ("ui.tab_bar_height", self.ui.tab_bar_height.into(), 0, 512),
+            ("font.size", self.font.size.into(), 6, 128),
+        ];
+        for (name, value, min, max) in checks {
+            if value < min || value > max {
+                return Err(ConfigError::new(format!(
+                    "{name} must be in {min}..={max}, got {value}"
+                )));
+            }
+        }
+        for (name, value, min, max) in [
+            ("ui.pane_gap", self.ui.pane_gap, 0, 128),
+            ("ui.pane_border", self.ui.pane_border, 0, 64),
+            ("ui.focus_border", self.ui.focus_border, 0, 64),
+            ("ui.tab_width", self.ui.tab_width, 1, 4096),
+        ] {
+            if value < min || value > max {
+                return Err(ConfigError::new(format!(
+                    "{name} must be in {min}..={max}, got {value}"
+                )));
+            }
+        }
+        if !self.opacity.is_finite() || !(0.2..=1.0).contains(&self.opacity) {
+            return Err(ConfigError::new(format!(
+                "opacity must be in 0.2..=1.0, got {}",
+                self.opacity
+            )));
+        }
+        if self.title.is_empty()
+            || self.title.chars().count() > 256
+            || self.title.chars().any(char::is_control)
+        {
+            return Err(ConfigError::new("title must be 1..=256 printable chars"));
+        }
+        for (name, color) in [
+            ("theme.background", &self.theme.background),
+            ("theme.foreground", &self.theme.foreground),
+            ("theme.cursor", &self.theme.cursor),
+            ("theme.ui_background", &self.theme.ui_background),
+            ("theme.ui_foreground", &self.theme.ui_foreground),
+            ("theme.border", &self.theme.border),
+            ("theme.focus", &self.theme.focus),
+            ("theme.selection_bg", &self.theme.selection_bg),
+            ("theme.selection_fg", &self.theme.selection_fg),
+        ] {
+            if parse_hex_color(color).is_none() {
+                return Err(ConfigError::new(format!(
+                    "{name} must be #rrggbb, got {color:?}"
+                )));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Parses `#rrggbb` into RGB channels.
+#[must_use]
+pub fn parse_hex_color(value: &str) -> Option<[u8; 3]> {
+    let hex = value.strip_prefix('#')?;
+    if hex.len() != 6 || !hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return None;
+    }
+    let r = u8::from_str_radix(&hex[0..2], 16).ok()?;
+    let g = u8::from_str_radix(&hex[2..4], 16).ok()?;
+    let b = u8::from_str_radix(&hex[4..6], 16).ok()?;
+    Some([r, g, b])
+}
+
+/// Default configuration path: `$XDG_CONFIG_HOME/corvnox/window.conf` or
+/// `$HOME/.config/corvnox/window.conf`.
+#[must_use]
+pub fn default_path() -> Option<PathBuf> {
+    if let Some(dir) = std::env::var_os("XDG_CONFIG_HOME").filter(|value| !value.is_empty()) {
+        return Some(PathBuf::from(dir).join("corvnox/window.conf"));
+    }
+    std::env::var_os("HOME")
+        .filter(|value| !value.is_empty())
+        .map(|home| PathBuf::from(home).join(".config/corvnox/window.conf"))
+}
+
+/// Loads a config path or defaults when the path is `None`/missing.
+pub fn load(path: Option<&Path>) -> Result<WindowConfig, ConfigError> {
+    let Some(path) = path else {
+        return Ok(WindowConfig::default());
+    };
+    match std::fs::read_to_string(path) {
+        Ok(text) => WindowConfig::parse(&text),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(WindowConfig::default()),
+        Err(error) => Err(ConfigError::new(format!(
+            "cannot read {}: {error}",
+            path.display()
+        ))),
+    }
+}
+
+/// Loads the default config file, or defaults when absent.
+pub fn load_default() -> Result<WindowConfig, ConfigError> {
+    load(default_path().as_deref())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn defaults_and_samples_parse() {
+        let cfg = WindowConfig::parse("").expect("empty TOML is defaults");
+        assert_eq!(cfg.cell_width, 8);
+        assert_eq!(cfg.ui.tab_bar_height, 28);
+        assert_eq!(cfg.theme.preset, ThemePreset::Default);
+        assert_eq!(cfg.theme.focus, "#4fa3ff");
+        assert_eq!(cfg.theme.selection_bg, "#264f78");
+        assert_eq!(cfg.theme.selection_fg, "#ffffff");
+        assert_eq!(cfg.font.size, 16);
+        assert!(cfg.system_font_enabled());
+        assert_eq!(cfg.titlebar_mode, TitlebarMode::Native);
+        assert!((cfg.opacity - 1.0).abs() < f32::EPSILON);
+        let cfg = WindowConfig::parse(
+            r##"
+            cell_width = 10
+            title = "Mi terminal"
+            titlebar_mode = "custom"
+            opacity = 0.75
+            [font]
+            size = 18
+            use_system = false
+            [ui]
+            tab_bar_height = 32
+            pane_gap = 4
+            tab_width = 220
+            [theme]
+            background = "#101010"
+            focus = "#ff8800"
+            selection_bg = "#112233"
+            selection_fg = "#ddeeff"
+            "##,
+        )
+        .expect("valid TOML");
+        assert_eq!(cfg.cell_width, 10);
+        assert_eq!(cfg.title, "Mi terminal");
+        assert_eq!(cfg.titlebar_mode, TitlebarMode::Custom);
+        assert!((cfg.opacity - 0.75).abs() < f32::EPSILON);
+        assert_eq!(cfg.font.size, 18);
+        assert!(!cfg.system_font_enabled());
+        assert_eq!(cfg.ui.tab_bar_height, 32);
+        assert_eq!(cfg.ui.pane_gap, 4);
+        assert_eq!(cfg.ui.tab_width, 220);
+        assert_eq!(cfg.theme.background, "#101010");
+        assert_eq!(cfg.theme.focus, "#ff8800");
+        assert_eq!(cfg.theme.selection_bg, "#112233");
+        assert_eq!(cfg.theme.selection_fg, "#ddeeff");
+    }
+
+    #[test]
+    fn rejects_unknown_keys_and_bad_values() {
+        assert!(WindowConfig::parse("nope = 1").is_err());
+        assert!(WindowConfig::parse("cell_width = 0").is_err());
+        assert!(WindowConfig::parse("[theme]\nbackground = \"red\"").is_err());
+        assert!(WindowConfig::parse("[theme]\nselection_bg = \"blue\"").is_err());
+        assert!(WindowConfig::parse("[theme]\nselection_fg = \"#fff\"").is_err());
+        assert!(WindowConfig::parse("title = \"bad\\nname\"").is_err());
+        assert!(WindowConfig::parse("[ui]\npane_gap = 999").is_err());
+        assert!(WindowConfig::parse("[ui]\nunknown = true").is_err());
+        assert!(WindowConfig::parse("[font]\nsize = 2").is_err());
+        assert!(WindowConfig::parse("[font]\nsize = 999").is_err());
+        assert!(WindowConfig::parse("[font]\nnope = 1").is_err());
+        assert!(WindowConfig::parse("titlebar_mode = \"floating\"").is_err());
+        assert!(WindowConfig::parse("opacity = 0.1").is_err());
+        assert!(WindowConfig::parse("opacity = 1.5").is_err());
+        assert!(WindowConfig::parse("opacity = nan").is_err());
+    }
+
+    #[test]
+    fn theme_presets_resolve_and_overrides_take_precedence() {
+        let cfg = WindowConfig::parse("[theme]\npreset = \"dracula\"\n").expect("dracula");
+        assert_eq!(cfg.theme.preset, ThemePreset::Dracula);
+        assert_eq!(cfg.theme, ThemePreset::Dracula.theme());
+        assert_eq!(cfg.theme.background, "#282a36");
+        assert_eq!(cfg.theme.focus, "#bd93f9");
+
+        let cfg = WindowConfig::parse(
+            "[theme]\npreset = \"solarized-dark\"\nbackground = \"#010203\"\nfocus = \"#abcdef\"\n",
+        )
+        .expect("solarized with overrides");
+        assert_eq!(cfg.theme.preset, ThemePreset::SolarizedDark);
+        assert_eq!(cfg.theme.background, "#010203");
+        assert_eq!(cfg.theme.focus, "#abcdef");
+        assert_eq!(cfg.theme.foreground, "#839496");
+        assert_eq!(cfg.theme.ui_background, "#073642");
+
+        let cfg = WindowConfig::parse("[theme]\npreset = \"light\"\n").expect("light");
+        assert_eq!(cfg.theme.preset, ThemePreset::Light);
+        assert_eq!(cfg.theme.background, "#fafafa");
+
+        assert!(WindowConfig::parse("[theme]\npreset = \"neon\"").is_err());
+        assert!(WindowConfig::parse("[theme]\npreset = \"light\"\nbackground = \"nope\"").is_err());
+        assert!(WindowConfig::parse("[theme]\npreset = \"darcula\"\n").is_ok());
+    }
+
+    #[test]
+    fn every_preset_token_is_valid_and_cycling_wraps() {
+        for preset in ThemePreset::ALL {
+            let theme = preset.theme();
+            assert_eq!(theme.preset, preset);
+            for color in [
+                &theme.background,
+                &theme.foreground,
+                &theme.cursor,
+                &theme.ui_background,
+                &theme.ui_foreground,
+                &theme.border,
+                &theme.focus,
+                &theme.selection_bg,
+                &theme.selection_fg,
+            ] {
+                assert!(parse_hex_color(color).is_some(), "{preset:?}: {color}");
+            }
+            assert_eq!(preset.next().previous(), preset);
+            assert_eq!(preset.as_str().parse::<ThemePreset>(), Ok(preset));
+        }
+        assert_eq!(ThemePreset::Light.next(), ThemePreset::Default);
+        assert_eq!(ThemePreset::Default.previous(), ThemePreset::Light);
+        assert_eq!("darcula".parse::<ThemePreset>(), Ok(ThemePreset::Dracula));
+        assert_eq!(
+            "Solarized_Dark".parse::<ThemePreset>(),
+            Ok(ThemePreset::SolarizedDark)
+        );
+        assert!("neon".parse::<ThemePreset>().is_err());
+        let mut theme = ThemeConfig::default();
+        theme.apply_preset(ThemePreset::Light);
+        assert_eq!(theme, ThemePreset::Light.theme());
+    }
+
+    #[test]
+    fn font_use_system_alias_overrides_table() {
+        let cfg = WindowConfig::parse("[font]\nuse_system = false\n").expect("font false");
+        assert!(!cfg.system_font_enabled());
+        let cfg = WindowConfig::parse("use_system_font = false\n[font]\nuse_system = true\n")
+            .expect("alias false overrides");
+        assert!(!cfg.system_font_enabled());
+        let cfg = WindowConfig::parse("use_system_font = true\n[font]\nuse_system = false\n")
+            .expect("alias true overrides");
+        assert!(cfg.system_font_enabled());
+
+        let mut cfg = WindowConfig::default();
+        cfg.set_system_font(false);
+        assert!(!cfg.system_font_enabled());
+        assert_eq!(cfg.use_system_font, None);
+        assert!(!cfg.font.use_system);
+        cfg.set_system_font(true);
+        assert!(cfg.system_font_enabled());
+        assert!(cfg.font.use_system);
+    }
+
+    #[test]
+    fn titlebar_modes_and_opacity_parse_and_cycle() {
+        for mode in TitlebarMode::ALL {
+            let cfg = WindowConfig::parse(&format!("titlebar_mode = \"{mode}\"\n"))
+                .unwrap_or_else(|error| panic!("{mode}: {error}"));
+            assert_eq!(cfg.titlebar_mode, mode);
+            assert_eq!(mode.next().previous(), mode);
+            assert!(!mode.as_str().is_empty());
+        }
+        assert!(TitlebarMode::Custom.is_custom());
+        assert!(!TitlebarMode::Hidden.is_custom());
+        assert_eq!(TitlebarMode::Native.next(), TitlebarMode::Custom);
+        assert_eq!(TitlebarMode::Native.previous(), TitlebarMode::Hidden);
+
+        for opacity in [0.2, 0.5, 1.0] {
+            let cfg = WindowConfig::parse(&format!("opacity = {opacity}\n")).expect("opacity");
+            assert!((cfg.opacity - opacity).abs() < 1.0e-6);
+        }
+    }
+
+    #[test]
+    fn skin_and_module_overrides_parse_and_resolve() {
+        let cfg = WindowConfig::parse(
+            "[ui]\nskin = \"iterm2\"\n[ui.modules]\nmenu_bar = false\nsidebar = true\n",
+        )
+        .expect("skin config");
+        assert_eq!(cfg.ui.skin, SkinId::Iterm2);
+        let modules = cfg.ui.resolved_modules();
+        assert!(!modules.contains(ModuleId::MenuBar));
+        assert!(modules.contains(ModuleId::StatusBar));
+        assert!(modules.contains(ModuleId::Sidebar));
+        assert!(modules.contains(ModuleId::TabBar));
+
+        let default_iterm =
+            WindowConfig::parse("[ui]\nskin = \"iterm2\"\n").expect("default skin config");
+        assert!(default_iterm.ui.module_enabled(ModuleId::MenuBar));
+        assert!(default_iterm.ui.module_enabled(ModuleId::StatusBar));
+        assert!(!default_iterm.ui.module_enabled(ModuleId::Sidebar));
+
+        let kitty = WindowConfig::default();
+        assert_eq!(kitty.ui.skin, SkinId::Kitty);
+        assert!(kitty.ui.module_enabled(ModuleId::TabBar));
+        assert!(!kitty.ui.module_enabled(ModuleId::MenuBar));
+
+        assert!(WindowConfig::parse("[ui]\nskin = \"neon\"\n").is_err());
+        assert!(WindowConfig::parse("[ui.modules]\nnope = true\n").is_err());
+        for skin in SkinId::ALL {
+            let text = format!("[ui]\nskin = \"{}\"\n", skin.as_str());
+            let parsed = WindowConfig::parse(&text).expect("all skins parse");
+            assert_eq!(parsed.ui.skin, skin);
+        }
+    }
+
+    #[test]
+    fn hex_colors_parse() {
+        assert_eq!(parse_hex_color("#0c0c0c"), Some([12, 12, 12]));
+        assert_eq!(parse_hex_color("#FF8800"), Some([255, 136, 0]));
+        assert_eq!(parse_hex_color("ff8800"), None);
+        assert_eq!(parse_hex_color("#fff"), None);
+    }
+}

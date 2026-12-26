@@ -1,0 +1,227 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! Live config application: metrics, fonts, theme, chrome, titlebar, opacity.
+
+use corvnox_render::{CellMetrics, SoftwareRenderer};
+
+use crate::config::{TitlebarMode, WindowConfig};
+use crate::error::WindowError;
+use crate::fonts_bridge::WindowGlyphs;
+use crate::ui::{ChromeGeometry, UiTheme};
+
+use super::AppState;
+
+/// Logical size multiplier for zoom levels 1x, 1.5x and 2x.
+const ZOOM_FACTORS: [f64; 3] = [1.0, 1.5, 2.0];
+
+/// Computes cell metrics and optional system glyphs for a config/scale/zoom.
+///
+/// With the system font enabled and loadable, `[font].size` scaled by DPI and
+/// zoom drives rasterization and the engine's own integer cell metrics. When
+/// the engine is unavailable or disabled, the fallback `cell_width` /
+/// `cell_height` values scaled by DPI are used with the built-in bitmap font.
+#[must_use]
+pub(crate) fn metrics_and_glyphs(
+    config: &WindowConfig,
+    scale: f64,
+    zoom: u8,
+) -> (CellMetrics, Option<WindowGlyphs>) {
+    let scale = if scale.is_finite() && scale > 0.0 {
+        scale
+    } else {
+        1.0
+    };
+    let factor = ZOOM_FACTORS[usize::from(zoom.min(2))];
+    let px = |logical: f64| -> u32 {
+        let value = (logical * factor * scale).round();
+        if value.is_finite() && value >= 1.0 {
+            value.min(f64::from(u32::MAX)) as u32
+        } else {
+            1
+        }
+    };
+    let padding = {
+        let value = (f64::from(config.padding) * scale).round();
+        if value.is_finite() && value > 0.0 {
+            value.min(f64::from(u32::MAX)) as u32
+        } else {
+            0
+        }
+    };
+    if config.system_font_enabled() {
+        let font_px = (f64::from(config.font.size) * factor * scale)
+            .round()
+            .clamp(1.0, f64::from(fonts::MAX_PX_SIZE)) as f32;
+        if let Some(glyphs) = WindowGlyphs::system(font_px) {
+            let (cell_width, cell_height) = glyphs.cell_metrics();
+            if let Ok(metrics) = CellMetrics::new(cell_width, cell_height, padding) {
+                return (metrics, Some(glyphs));
+            }
+        }
+    }
+    let metrics = CellMetrics::new(
+        px(f64::from(config.cell_width)),
+        px(f64::from(config.cell_height)),
+        padding,
+    )
+    .unwrap_or(CellMetrics::DEFAULT);
+    (metrics, None)
+}
+
+impl AppState {
+    /// Rebuilds renderer metrics and system glyphs from the current config.
+    pub(super) fn rebuild_fonts(&mut self) {
+        let (metrics, glyphs) = metrics_and_glyphs(&self.config, self.scale, self.zoom);
+        self.metrics = metrics;
+        self.renderer = SoftwareRenderer::new(metrics);
+        self.glyphs = glyphs;
+    }
+
+    /// Drops every cached pane surface so all panes re-render next frame.
+    pub(super) fn invalidate_all_panes(&mut self) {
+        for tab in &mut self.tabs {
+            tab.invalidate_surfaces();
+        }
+    }
+
+    /// Applies a validated configuration to the running window.
+    ///
+    /// Live changes cover theme tokens, chrome geometry, font metrics/system
+    /// glyphs, scrollback for new panes, the window title, titlebar mode
+    /// (best-effort `set_decorations`), and opacity (surface alpha when the
+    /// backend supports it). Window creation-time attributes such as
+    /// transparency hints and initial size cannot change without a restart:
+    /// lowering opacity on a window created opaque stays opaque until restart,
+    /// while raising it to `1.0` is always immediate. A settings modal open
+    /// against the previous config is closed so its draft cannot overwrite the
+    /// reloaded values.
+    pub fn apply_config(&mut self, config: WindowConfig) -> Result<(), WindowError> {
+        let previous_mode = self.config.titlebar_mode;
+        if config.titlebar_mode != previous_mode {
+            self.window
+                .set_decorations(config.titlebar_mode == TitlebarMode::Native);
+        }
+        self.config = config.clone();
+        self.scrollback_lines = config.scrollback_lines;
+        self.chrome = ChromeGeometry::from_config(&config.ui, config.titlebar_mode, self.scale);
+        self.ui_theme = UiTheme::from_config(&config.theme);
+        self.render_theme = self.ui_theme.render_theme();
+        self.rebuild_fonts();
+        self.gpu.set_opacity(config.opacity);
+        if self.overlays.settings_open() {
+            self.overlays.settings.close();
+        }
+        self.close_menu();
+        self.refresh_title();
+        self.invalidate_all_panes();
+        let size = self.window.inner_size();
+        self.resize_all(size.width, size.height)?;
+        self.dirty = true;
+        Ok(())
+    }
+
+    /// Current applied config.
+    #[must_use]
+    pub fn config(&self) -> &WindowConfig {
+        &self.config
+    }
+
+    /// Effective opacity the presenter is applying (1.0 when opaque fallback).
+    #[must_use]
+    pub fn effective_opacity(&self) -> f32 {
+        self.gpu.effective_opacity()
+    }
+
+    /// Whether the presenter surface supports non-opaque compositing.
+    #[must_use]
+    pub fn supports_transparency(&self) -> bool {
+        self.gpu.supports_transparency()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::{FontConfig, UiConfig};
+
+    fn fallback_config() -> WindowConfig {
+        WindowConfig {
+            cell_width: 8,
+            cell_height: 16,
+            padding: 2,
+            font: FontConfig {
+                size: 15,
+                use_system: false,
+            },
+            use_system_font: None,
+            ..WindowConfig::default()
+        }
+    }
+
+    #[test]
+    fn fallback_metrics_scale_with_dpi_and_zoom() {
+        let config = fallback_config();
+        let (metrics, glyphs) = metrics_and_glyphs(&config, 2.0, 0);
+        assert!(glyphs.is_none());
+        assert_eq!(metrics.cell_width(), 16);
+        assert_eq!(metrics.cell_height(), 32);
+        assert_eq!(metrics.padding(), 4);
+
+        let (zoomed, glyphs) = metrics_and_glyphs(&config, 1.0, 1);
+        assert!(glyphs.is_none());
+        assert_eq!(zoomed.cell_width(), 12);
+        assert_eq!(zoomed.cell_height(), 24);
+        assert_eq!(zoomed.padding(), 2);
+
+        let (double, _) = metrics_and_glyphs(&config, 1.0, 2);
+        assert_eq!(double.cell_width(), 16);
+        assert_eq!(double.cell_height(), 32);
+
+        for bad_scale in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+            let (safe, _) = metrics_and_glyphs(&config, bad_scale, 0);
+            assert_eq!(safe.cell_width(), 8);
+            assert_eq!(safe.cell_height(), 16);
+        }
+        let (clamped, _) = metrics_and_glyphs(&config, 1.0, 99);
+        assert_eq!(clamped.cell_width(), 16);
+    }
+
+    #[test]
+    fn system_font_path_is_used_when_enabled_without_regressing_metrics() {
+        let config = WindowConfig {
+            cell_width: 8,
+            cell_height: 16,
+            padding: 1,
+            font: FontConfig {
+                size: 16,
+                use_system: true,
+            },
+            use_system_font: None,
+            ..WindowConfig::default()
+        };
+        let (metrics, glyphs) = metrics_and_glyphs(&config, 1.0, 0);
+        assert!(metrics.cell_width() >= 1);
+        assert!(metrics.cell_height() >= 1);
+        assert_eq!(metrics.padding(), 1);
+        if let Some(glyphs) = glyphs {
+            assert_eq!(
+                glyphs.cell_metrics(),
+                (metrics.cell_width(), metrics.cell_height())
+            );
+            assert_eq!(glyphs.glyph_metrics().cell_width, metrics.cell_width());
+        }
+    }
+
+    #[test]
+    fn chrome_geometry_tracks_titlebar_mode() {
+        let config = WindowConfig {
+            ui: UiConfig::default(),
+            titlebar_mode: TitlebarMode::Custom,
+            ..WindowConfig::default()
+        };
+        let chrome = ChromeGeometry::from_config(&config.ui, config.titlebar_mode, 1.0);
+        assert!(chrome.titlebar_height > 0);
+        let native = ChromeGeometry::from_config(&config.ui, TitlebarMode::Native, 1.0);
+        assert_eq!(native.titlebar_height, 0);
+    }
+}
