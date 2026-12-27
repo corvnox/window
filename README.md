@@ -56,3 +56,15 @@ Up to four installed fallback fonts can be configured using absolute paths.
 
 Se pueden configurar hasta cuatro fuentes alternativas instaladas
 mediante rutas absolutas.
+
+### ANSI palette / Paleta ANSI
+
+    [theme.palette]
+    blue = "#8AA9FF"
+    bright_blue = "#B3C5FF"
+    magenta = "#C4A7E7"
+    green = "#9ECE6A"
+
+All 16 ANSI colours can be customised. Unspecified colours retain their defaults.
+
+Los 16 colores ANSI son personalizables. Los colores no especificados conservan sus valores predeterminados.
