@@ -74,8 +74,37 @@ pub(crate) fn translate(native: &NativeKeyEvent, state: ModifiersState) -> Optio
         && matches!(code, KeyCode::Char(_))
         && !state.intersects(ModifiersState::CONTROL | ModifiersState::ALT | ModifiersState::SUPER)
     {
-        event.text = native.text.as_ref().map(ToString::to_string);
+        event.text = key_text(native.text.as_deref());
     }
 
     Some(event)
+}
+
+fn key_text(text: Option<&str>) -> Option<String> {
+    text.filter(|value| !value.is_empty())
+        .map(ToString::to_string)
+}
+
+pub(crate) fn accept_native(state: ElementState, synthetic: bool) -> bool {
+    !(synthetic && state == ElementState::Pressed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn empty_text_does_not_override_character() {
+        assert_eq!(key_text(Some("")), None);
+        assert_eq!(key_text(None), None);
+        assert_eq!(key_text(Some("4")), Some("4".into()));
+    }
+
+    #[test]
+    fn synthetic_presses_are_ignored() {
+        assert!(!accept_native(ElementState::Pressed, true));
+        assert!(accept_native(ElementState::Pressed, false));
+        assert!(accept_native(ElementState::Released, true));
+        assert!(accept_native(ElementState::Released, false));
+    }
 }

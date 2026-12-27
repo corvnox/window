@@ -185,7 +185,15 @@ impl ApplicationHandler for DesktopApp {
                 Ok(())
             }
 
-            WindowEvent::KeyboardInput { event, .. } => {
+            WindowEvent::KeyboardInput {
+                event,
+                is_synthetic,
+                ..
+            } => {
+                if !keyboard::accept_native(event.state, is_synthetic) {
+                    return;
+                }
+
                 if let Some(key) = keyboard::translate(&event, desktop.modifiers) {
                     desktop
                         .session
