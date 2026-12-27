@@ -131,3 +131,131 @@ mod theme_tests {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod render_benchmarks {
+    use super::*;
+    use crate::config::FontConfig;
+    use crate::font::ScalableFont;
+    use corvnox_platform::PtySize;
+    use corvnox_render::SoftwareRenderer;
+    use std::hint::black_box;
+    use std::thread;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    #[ignore = "manual performance benchmark"]
+    fn render_benchmark() -> Result<(), Box<dyn std::error::Error>> {
+        const SAMPLES: usize = 60;
+
+        let config = FontConfig {
+            path: Some("/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf".into()),
+            size: 18,
+            padding: 12,
+            ..FontConfig::default()
+        };
+
+        for (cols, rows, colored) in [
+            (80_u16, 24_u16, false),
+            (160, 48, false),
+            (80, 24, true),
+            (160, 48, true),
+        ] {
+            let line: String =
+                "Corvnox 0123456789 ABCDEFGHIJKLMNOPQRSTUVWXYZ abcdefghijklmnopqrstuvwxyz +-*/ "
+                    .chars()
+                    .cycle()
+                    .take(usize::from(cols) - 1)
+                    .collect();
+
+            let mut payload = String::new();
+
+            for row in 0..rows {
+                payload.push_str(if row % 2 == 0 {
+                    "\x1b[32m"
+                } else {
+                    "\x1b[1;34m"
+                });
+
+                if colored {
+                    payload.push_str(if row % 2 == 0 { "\x1b[45m" } else { "\x1b[46m" });
+                }
+
+                payload.push_str(&line);
+                payload.push_str("\x1b[0m");
+
+                if row + 1 < rows {
+                    payload.push('\n');
+                }
+            }
+
+            let spec = SpawnSpec::new("/bin/sh")
+                .arg("-c")
+                .arg("printf '%s' \"$1\"")
+                .arg("corvnox-bench")
+                .arg(payload.as_str())
+                .size(PtySize::new(rows, cols));
+
+            let mut session = SessionBridge::spawn(spec)?;
+            let deadline = Instant::now() + Duration::from_secs(5);
+            let mut output_bytes = 0;
+
+            loop {
+                let report = session.pump()?;
+                output_bytes += report.output_bytes;
+
+                if let Some(exit) = report.exit {
+                    assert!(exit.success());
+                    if report.eof {
+                        break;
+                    }
+                }
+
+                if Instant::now() >= deadline {
+                    return Err(std::io::Error::other("Benchmark input timed out").into());
+                }
+
+                thread::sleep(Duration::from_millis(10));
+            }
+
+            assert!(output_bytes > 0);
+
+            let (metrics, font) = ScalableFont::load(&config)?;
+            let mut font = font.ok_or("Font not loaded")?;
+            let renderer = SoftwareRenderer::new(metrics);
+            let terminal = session.pane().terminal();
+
+            let start = Instant::now();
+            let frame = renderer.render_with_font(terminal, &mut font)?;
+            let _ = black_box(frame.pixels());
+            let cold = start.elapsed().as_secs_f64() * 1000.0;
+            drop(frame);
+
+            for _ in 0..5 {
+                let _ = black_box(renderer.render_with_font(terminal, &mut font)?);
+            }
+
+            let mut times = Vec::with_capacity(SAMPLES);
+
+            for _ in 0..SAMPLES {
+                let start = Instant::now();
+                let frame = renderer.render_with_font(terminal, &mut font)?;
+                let _ = black_box(frame.pixels());
+                times.push(start.elapsed().as_secs_f64() * 1000.0);
+            }
+
+            times.sort_by(f64::total_cmp);
+
+            let mean = times.iter().sum::<f64>() / SAMPLES as f64;
+            let median = (times[29] + times[30]) / 2.0;
+            let p95 = times[56];
+
+            let workload = if colored { "colored" } else { "plain" };
+            println!(
+                "{workload} | {cols}x{rows} | cold: {cold:.3} ms | mean: {mean:.3} ms | median: {median:.3} ms | p95: {p95:.3} ms"
+            );
+        }
+
+        Ok(())
+    }
+}

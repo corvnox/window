@@ -68,3 +68,24 @@ mediante rutas absolutas.
 All 16 ANSI colours can be customised. Unspecified colours retain their defaults.
 
 Los 16 colores ANSI son personalizables. Los colores no especificados conservan sus valores predeterminados.
+
+### Rendering benchmark / Prueba de rendimiento
+
+    cargo test --release --locked -p corvnox-window -j 2 render_benchmark -- --ignored --nocapture --test-threads=1
+
+Kali Linux ARM64 VM, software rendering, DejaVu Sans Mono 18 px.
+Mean of 60 warm-cache renders per workload.
+
+| Workload | Before | After |
+| --- | ---: | ---: |
+| Plain 80x24 | 0.922 ms | 0.533 ms |
+| Plain 160x48 | 3.661 ms | 2.029 ms |
+| Colored 80x24 | 0.820 ms | 0.621 ms |
+| Colored 160x48 | 3.316 ms | 2.511 ms |
+
+Colored workloads compare only the rectangle fill optimization.
+Results exclude window presentation and PTY processing.
+
+Mediciones del renderizador de software en una VM ARM64.
+No incluyen la presentacion de la ventana ni el procesamiento PTY.
+Los fondos de colores comparan solo la optimizacion de rectangulos.
