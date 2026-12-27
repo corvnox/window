@@ -10,6 +10,7 @@ mod font;
 mod keyboard;
 mod selection;
 mod session_bridge;
+mod viewport;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     event_loop::run()

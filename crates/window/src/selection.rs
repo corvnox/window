@@ -13,27 +13,29 @@ type Point = (usize, usize);
 pub(crate) struct Selection {
     start: Point,
     end: Point,
+    offset: usize,
 }
 
 impl Selection {
-    fn new(a: Point, b: Point, screen: &Screen) -> Self {
+    fn new(a: Point, b: Point, screen: &Screen, offset: usize) -> Self {
+        let offset = screen.clamp_viewport_offset(offset);
         let (mut start, mut end) = (a.min(b), a.max(b));
 
         if screen
-            .cell(CellPos::new(start.0, start.1))
+            .viewport_cell(offset, CellPos::new(start.0, start.1))
             .is_some_and(|cell| cell.width() == CellWidth::Continuation)
         {
             start.1 = start.1.saturating_sub(1);
         }
 
         if screen
-            .cell(CellPos::new(end.0, end.1))
+            .viewport_cell(offset, CellPos::new(end.0, end.1))
             .is_some_and(|cell| cell.width() == CellWidth::Wide)
         {
             end.1 = (end.1 + 1).min(screen.size().cols.saturating_sub(1));
         }
 
-        Self { start, end }
+        Self { start, end, offset }
     }
 
     fn span(&self, row: usize, cols: usize) -> Option<(usize, usize)> {
@@ -63,7 +65,7 @@ impl Selection {
             if right == size.cols {
                 while right > left
                     && screen
-                        .cell(CellPos::new(row, right - 1))
+                        .viewport_cell(self.offset, CellPos::new(row, right - 1))
                         .is_some_and(|cell| cell.is_blank())
                 {
                     right -= 1;
@@ -74,16 +76,16 @@ impl Selection {
                 let pos = CellPos::new(row, col);
 
                 if screen
-                    .cell(pos)
+                    .viewport_cell(self.offset, pos)
                     .is_some_and(|cell| cell.width() == CellWidth::Continuation)
                 {
                     continue;
                 }
 
-                output.push_str(screen.text_at(pos).unwrap_or(" "));
+                output.push_str(screen.viewport_text_at(self.offset, pos).unwrap_or(" "));
             }
 
-            if row < self.end.0 && !screen.row_wrapped(row) {
+            if row < self.end.0 && !screen.viewport_row_wrapped(self.offset, row) {
                 output.push('\n');
             }
         }
@@ -195,6 +197,7 @@ impl SelectionState {
         position: PhysicalPosition<f64>,
         metrics: CellMetrics,
         screen: &Screen,
+        offset: usize,
     ) -> bool {
         self.pointer = Some(position);
 
@@ -208,7 +211,7 @@ impl SelectionState {
             return false;
         };
 
-        let range = (anchor != end).then(|| Selection::new(anchor, end, screen));
+        let range = (anchor != end).then(|| Selection::new(anchor, end, screen, offset));
 
         if self.range == range {
             return false;
@@ -248,6 +251,7 @@ mod tests {
         let selection = Selection {
             start: (0, 2),
             end: (2, 1),
+            offset: 0,
         };
 
         assert_eq!(selection.span(0, 8), Some((2, 8)));
@@ -262,6 +266,7 @@ mod tests {
         let selection = Selection {
             start: (0, 0),
             end: (0, 0),
+            offset: 0,
         };
         let mut buffer = vec![0x00112233; 60 * 60];
 
@@ -318,14 +323,24 @@ mod text_tests {
     fn copies_complete_wide_characters() -> Result<(), Box<dyn std::error::Error>> {
         let session = terminal_with("A中B\r\nnext", 8)?;
         let screen = session.pane().terminal().screen();
-        let selection = Selection::new((1, 1), (0, 2), screen);
+        let selection = Selection::new((1, 1), (0, 2), screen, 0);
 
         assert_eq!(selection.start, (0, 1));
         assert_eq!(selection.text(screen), "中B\nne");
 
-        let wide = Selection::new((0, 1), (0, 1), screen);
+        let wide = Selection::new((0, 1), (0, 1), screen, 0);
         assert_eq!(wide.text(screen), "中");
 
+        Ok(())
+    }
+
+    #[test]
+    fn historical_selection_copies_stored_cells() -> Result<(), Box<dyn std::error::Error>> {
+        let session = terminal_with("A中B\r\nfour\r\nfive\r\nsix\r\nseven", 8)?;
+        let screen = session.pane().terminal().screen();
+        let selection = Selection::new((0, 2), (0, 3), screen, 1);
+
+        assert_eq!(selection.text(screen), "中B");
         Ok(())
     }
 
@@ -333,7 +348,7 @@ mod text_tests {
     fn soft_wrapped_rows_copy_without_newline() -> Result<(), Box<dyn std::error::Error>> {
         let session = terminal_with("abcde", 4)?;
         let screen = session.pane().terminal().screen();
-        let selection = Selection::new((0, 0), (1, 0), screen);
+        let selection = Selection::new((0, 0), (1, 0), screen, 0);
 
         assert_eq!(selection.text(screen), "abcde");
         Ok(())

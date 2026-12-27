@@ -128,3 +128,16 @@ Mide la copia de pixeles, no la presentacion del compositor.
 - Selection currently covers the visible grid only.
 - Mouse copy and paste verified on Kali.
 - Keyboard shortcuts in UTM remain pending validation.
+
+### Scrollback viewport
+
+- Read-only history rendering with mouse wheel navigation.
+- Default kernel history capacity of 10,000 rows.
+- Preserves historical text, colors and cell attributes.
+- Allows selection and copying from historical rows.
+- Returns to the live screen when typing or pasting.
+- Hides the live cursor while browsing history.
+- Disables history browsing on the alternate screen.
+- Normal rendering retains its specialized rendering path.
+- History position may shift when the bounded buffer evicts old rows.
+- Wheel navigation and historical clipboard copy verified on Kali.
