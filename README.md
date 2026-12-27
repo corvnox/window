@@ -89,3 +89,18 @@ Results exclude window presentation and PTY processing.
 Mediciones del renderizador de software en una VM ARM64.
 No incluyen la presentacion de la ventana ni el procesamiento PTY.
 Los fondos de colores comparan solo la optimizacion de rectangulos.
+
+### Presentation buffer benchmark / Copia del buffer
+
+    cargo test --release --locked -p corvnox-window -j 2 presentation_copy_benchmark -- --ignored --nocapture --test-threads=1
+
+| Resolution | Before | After |
+| --- | ---: | ---: |
+| 800x480 | 0.048 ms | 0.042 ms |
+| 1600x960 | 0.199 ms | 0.177 ms |
+
+Mean of 100 samples per implementation.
+Measures CPU-side pixel copying, not compositor presentation.
+
+Media de 100 muestras por implementacion.
+Mide la copia de pixeles, no la presentacion del compositor.

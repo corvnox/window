@@ -28,6 +28,7 @@ impl Display {
         &mut self,
         frame: &Frame,
         size: PhysicalSize<u32>,
+        background: Rgb8,
     ) -> Result<(), SoftBufferError> {
         let (Some(width), Some(height)) =
             (NonZeroU32::new(size.width), NonZeroU32::new(size.height))
@@ -38,23 +39,40 @@ impl Display {
         self.surface.resize(width, height)?;
 
         let mut buffer = self.surface.buffer_mut()?;
-        buffer.fill(0);
-
-        let stride = frame.width() as usize;
-
-        if stride != 0 {
-            for (source, destination) in frame
-                .pixels()
-                .chunks(stride)
-                .zip(buffer.chunks_mut(width.get() as usize))
-            {
-                for (pixel, target) in source.iter().zip(destination) {
-                    *target = pack(*pixel);
-                }
-            }
-        }
+        copy_frame(frame, &mut buffer, width.get() as usize, background);
 
         buffer.present()
+    }
+}
+
+fn copy_frame(frame: &Frame, buffer: &mut [u32], width: usize, background: Rgb8) {
+    if width == 0 {
+        return;
+    }
+
+    let background = pack(background);
+    let stride = frame.width() as usize;
+
+    if stride == 0 {
+        buffer.fill(background);
+        return;
+    }
+
+    let mut source_rows = frame.pixels().chunks(stride);
+
+    for destination in buffer.chunks_mut(width) {
+        if let Some(source) = source_rows.next() {
+            let count = source.len().min(destination.len());
+            let (visible, remaining) = destination.split_at_mut(count);
+
+            for (pixel, target) in source.iter().zip(visible) {
+                *target = pack(*pixel);
+            }
+
+            remaining.fill(background);
+        } else {
+            destination.fill(background);
+        }
     }
 }
 
@@ -69,5 +87,117 @@ mod tests {
     #[test]
     fn pixel_format_preserves_rgb() {
         assert_eq!(pack(Rgb8::new(0x12, 0x34, 0x56)), 0x00123456,);
+    }
+}
+
+#[cfg(test)]
+mod presentation_tests {
+    use super::*;
+
+    #[test]
+    fn fills_uncovered_margins_with_background() {
+        let fg = Rgb8::new(200, 100, 50);
+        let bg = Rgb8::new(21, 21, 33);
+        let frame = Frame::new(2, 1, fg).unwrap();
+        let mut buffer = [0; 6];
+
+        copy_frame(&frame, &mut buffer, 3, bg);
+
+        assert_eq!(
+            buffer,
+            [pack(fg), pack(fg), pack(bg), pack(bg), pack(bg), pack(bg)]
+        );
+    }
+
+    #[test]
+    fn clips_frames_larger_than_window() {
+        let fg = Rgb8::new(200, 100, 50);
+        let bg = Rgb8::new(21, 21, 33);
+        let frame = Frame::new(3, 2, fg).unwrap();
+        let mut buffer = [0; 2];
+
+        copy_frame(&frame, &mut buffer, 2, bg);
+
+        assert_eq!(buffer, [pack(fg), pack(fg)]);
+    }
+}
+
+#[cfg(test)]
+mod presentation_benchmarks {
+    use super::*;
+    use std::hint::black_box;
+    use std::time::Instant;
+
+    fn legacy_copy(frame: &Frame, buffer: &mut [u32], width: usize) {
+        buffer.fill(0);
+
+        for (source, destination) in frame
+            .pixels()
+            .chunks(frame.width() as usize)
+            .zip(buffer.chunks_mut(width))
+        {
+            for (pixel, target) in source.iter().zip(destination) {
+                *target = pack(*pixel);
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "manual performance benchmark"]
+    fn presentation_copy_benchmark() -> Result<(), Box<dyn std::error::Error>> {
+        const SAMPLES: usize = 100;
+        let bg = Rgb8::new(0, 0, 0);
+
+        for (width, height) in [(800_u32, 480_u32), (1600, 960)] {
+            let frame = Frame::new(width - 8, height - 8, Rgb8::new(21, 21, 33))?;
+
+            let count = width as usize * height as usize;
+            let mut buffer = vec![0; count];
+            let mut reference = vec![0; count];
+
+            legacy_copy(&frame, &mut reference, width as usize);
+            copy_frame(&frame, &mut buffer, width as usize, bg);
+
+            assert_eq!(buffer, reference);
+            drop(reference);
+
+            let mut old = 0.0;
+            let mut new = 0.0;
+
+            for sample in 0..SAMPLES {
+                let order = if sample % 2 == 0 {
+                    [false, true]
+                } else {
+                    [true, false]
+                };
+
+                for optimized in order {
+                    let start = Instant::now();
+
+                    if optimized {
+                        copy_frame(&frame, &mut buffer, width as usize, bg);
+                    } else {
+                        legacy_copy(&frame, &mut buffer, width as usize);
+                    }
+
+                    let _ = black_box(buffer.as_slice());
+                    let elapsed = start.elapsed().as_secs_f64() * 1000.0;
+
+                    if optimized {
+                        new += elapsed;
+                    } else {
+                        old += elapsed;
+                    }
+                }
+            }
+
+            println!(
+                "{width}x{height} px | before: {:.3} ms | after: {:.3} ms",
+                old / SAMPLES as f64,
+                new / SAMPLES as f64
+            );
+        }
+
+        Ok(())
     }
 }

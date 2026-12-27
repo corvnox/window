@@ -100,7 +100,11 @@ impl Desktop {
         };
 
         self.window.pre_present_notify();
-        self.display.present(&frame, size)?;
+        self.display.present(
+            &frame,
+            size,
+            self.session.pane().terminal().screen().default_bg(),
+        )?;
 
         Ok(())
     }
