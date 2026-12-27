@@ -3,7 +3,8 @@
 use std::num::NonZeroU32;
 use std::rc::Rc;
 
-use corvnox_render::{Rgb8, Surface as Frame};
+use crate::selection::Selection;
+use corvnox_render::{CellMetrics, Rgb8, Surface as Frame};
 use softbuffer::{Context, SoftBufferError, Surface};
 use winit::dpi::PhysicalSize;
 use winit::window::Window;
@@ -29,6 +30,7 @@ impl Display {
         frame: &Frame,
         size: PhysicalSize<u32>,
         background: Rgb8,
+        selection: Option<(Selection, CellMetrics, usize)>,
     ) -> Result<(), SoftBufferError> {
         let (Some(width), Some(height)) =
             (NonZeroU32::new(size.width), NonZeroU32::new(size.height))
@@ -41,6 +43,15 @@ impl Display {
         let mut buffer = self.surface.buffer_mut()?;
         copy_frame(frame, &mut buffer, width.get() as usize, background);
 
+        if let Some((selection, metrics, cols)) = selection {
+            selection.paint(
+                &mut buffer,
+                width.get() as usize,
+                (frame.width(), frame.height()),
+                metrics,
+                cols,
+            );
+        }
         buffer.present()
     }
 }

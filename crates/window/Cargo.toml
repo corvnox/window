@@ -14,6 +14,7 @@ serde.workspace = true
 toml.workspace = true
 winit.workspace = true
 corvnox-session.workspace = true
+corvnox-kernel.workspace = true
 corvnox-render.workspace = true
 
 corvnox-platform.workspace = true

@@ -8,18 +8,19 @@ use winit::keyboard::{Key, ModifiersState, PhysicalKey};
 const MAX_PASTE_BYTES: usize = 1024 * 1024;
 
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) enum PasteAction {
+pub(crate) enum ClipboardAction {
     Paste,
+    Copy,
     Ignore,
     Forward,
 }
 
 #[derive(Default)]
-pub(crate) struct PasteShortcut {
+pub(crate) struct ClipboardShortcut {
     captured: Option<PhysicalKey>,
 }
 
-impl PasteShortcut {
+impl ClipboardShortcut {
     pub(crate) fn handle(
         &mut self,
         physical: PhysicalKey,
@@ -27,15 +28,15 @@ impl PasteShortcut {
         state: ElementState,
         repeat: bool,
         modifiers: ModifiersState,
-    ) -> PasteAction {
+    ) -> ClipboardAction {
         if self.captured == Some(physical) {
             if state == ElementState::Released {
                 self.captured = None;
-                return PasteAction::Ignore;
+                return ClipboardAction::Ignore;
             }
 
             if repeat {
-                return PasteAction::Ignore;
+                return ClipboardAction::Ignore;
             }
 
             self.captured = None;
@@ -44,13 +45,20 @@ impl PasteShortcut {
         if state == ElementState::Pressed
             && !repeat
             && modifiers == (ModifiersState::CONTROL | ModifiersState::SHIFT)
-            && matches!(logical, Key::Character(text) if text.eq_ignore_ascii_case("v"))
         {
-            self.captured = Some(physical);
-            return PasteAction::Paste;
+            let action = match logical {
+                Key::Character(text) if text.eq_ignore_ascii_case("v") => ClipboardAction::Paste,
+                Key::Character(text) if text.eq_ignore_ascii_case("c") => ClipboardAction::Copy,
+                _ => ClipboardAction::Forward,
+            };
+
+            if action != ClipboardAction::Forward {
+                self.captured = Some(physical);
+                return action;
+            }
         }
 
-        PasteAction::Forward
+        ClipboardAction::Forward
     }
 }
 
@@ -79,19 +87,19 @@ mod tests {
 
     #[test]
     fn paste_shortcut_consumes_repeat_and_release() {
-        let mut shortcut = PasteShortcut::default();
+        let mut shortcut = ClipboardShortcut::default();
         let physical = PhysicalKey::Code(KeyCode::KeyV);
         let logical = Key::Character("V".into());
         let modifiers = ModifiersState::CONTROL | ModifiersState::SHIFT;
 
         assert_eq!(
             shortcut.handle(physical, &logical, ElementState::Pressed, false, modifiers),
-            PasteAction::Paste
+            ClipboardAction::Paste
         );
 
         assert_eq!(
             shortcut.handle(physical, &logical, ElementState::Pressed, true, modifiers),
-            PasteAction::Ignore
+            ClipboardAction::Ignore
         );
 
         assert_eq!(
@@ -102,13 +110,13 @@ mod tests {
                 false,
                 ModifiersState::empty()
             ),
-            PasteAction::Ignore
+            ClipboardAction::Ignore
         );
     }
 
     #[test]
     fn ordinary_control_v_is_forwarded() {
-        let mut shortcut = PasteShortcut::default();
+        let mut shortcut = ClipboardShortcut::default();
 
         assert_eq!(
             shortcut.handle(
@@ -118,7 +126,7 @@ mod tests {
                 false,
                 ModifiersState::CONTROL,
             ),
-            PasteAction::Forward
+            ClipboardAction::Forward
         );
     }
 

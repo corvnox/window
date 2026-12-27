@@ -9,14 +9,15 @@ use corvnox_render::{CellMetrics, SoftwareRenderer};
 
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalSize};
-use winit::event::WindowEvent;
+use winit::event::{ElementState, MouseButton, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::ModifiersState;
 use winit::window::{Window, WindowId};
 
-use crate::clipboard::{self, PasteAction, PasteShortcut};
+use crate::clipboard::{self, ClipboardAction, ClipboardShortcut};
 use crate::display::Display;
 use crate::keyboard;
+use crate::selection::SelectionState;
 use crate::session_bridge::SessionBridge;
 
 struct Desktop {
@@ -27,7 +28,9 @@ struct Desktop {
     font: Option<crate::font::ScalableFont>,
     grid: (u16, u16),
     modifiers: ModifiersState,
-    paste_shortcut: PasteShortcut,
+    paste_shortcut: ClipboardShortcut,
+    selection: SelectionState,
+    clipboard: Option<arboard::Clipboard>,
 }
 
 impl Desktop {
@@ -69,7 +72,9 @@ impl Desktop {
             font,
             grid,
             modifiers: ModifiersState::empty(),
-            paste_shortcut: PasteShortcut::default(),
+            paste_shortcut: ClipboardShortcut::default(),
+            selection: SelectionState::default(),
+            clipboard: None,
         })
     }
 
@@ -78,6 +83,7 @@ impl Desktop {
             return Ok(());
         }
 
+        self.selection.clear();
         let grid = grid_size(size, self.renderer.metrics());
 
         if grid != self.grid {
@@ -107,15 +113,43 @@ impl Desktop {
             &frame,
             size,
             self.session.pane().terminal().screen().default_bg(),
+            self.selection
+                .range()
+                .map(|range| (range, self.renderer.metrics(), usize::from(self.grid.0))),
         )?;
 
         Ok(())
+    }
+
+    fn copy_selection(&mut self) {
+        let Some(selection) = self.selection.range() else {
+            return;
+        };
+
+        let text = selection.text(self.session.pane().terminal().screen());
+
+        if text.is_empty() {
+            return;
+        }
+
+        if self.clipboard.is_none() {
+            self.clipboard = arboard::Clipboard::new().ok();
+        }
+
+        if let Some(clipboard) = self.clipboard.as_mut()
+            && clipboard.set_text(text).is_ok()
+        {
+            return;
+        }
+
+        eprintln!("Corvnox: clipboard write unavailable");
     }
 
     fn pump(&mut self) -> Result<bool, Box<dyn Error>> {
         let report = self.session.pump()?;
 
         if report.output_bytes > 0 {
+            self.selection.clear();
             self.window.request_redraw();
         }
 
@@ -189,6 +223,7 @@ impl ApplicationHandler for DesktopApp {
 
             WindowEvent::Focused(false) => {
                 desktop.modifiers = ModifiersState::empty();
+                desktop.selection.stop_drag();
                 Ok(())
             }
 
@@ -201,6 +236,49 @@ impl ApplicationHandler for DesktopApp {
                     && desktop.session.send_paste(&text).is_err()
                 {
                     eprintln!("Corvnox: paste rejected by session");
+                }
+                Ok(())
+            }
+
+            WindowEvent::CursorMoved { position, .. } => {
+                if desktop.selection.moved(
+                    position,
+                    desktop.renderer.metrics(),
+                    desktop.session.pane().terminal().screen(),
+                ) {
+                    desktop.window.request_redraw();
+                }
+                Ok(())
+            }
+
+            WindowEvent::CursorLeft { .. } => {
+                desktop.selection.stop_drag();
+                Ok(())
+            }
+
+            WindowEvent::MouseInput {
+                state: ElementState::Pressed,
+                button: MouseButton::Left,
+                ..
+            } => {
+                if desktop.selection.press(
+                    desktop.renderer.metrics(),
+                    desktop.session.pane().terminal().screen(),
+                ) {
+                    desktop.window.request_redraw();
+                }
+                Ok(())
+            }
+
+            WindowEvent::MouseInput {
+                state: ElementState::Released,
+                button: MouseButton::Left,
+                ..
+            } => {
+                if desktop.selection.release()
+                    && std::env::var("CORVNOX_COPY_ON_SELECT").is_ok_and(|value| value == "1")
+                {
+                    desktop.copy_selection();
                 }
                 Ok(())
             }
@@ -221,7 +299,7 @@ impl ApplicationHandler for DesktopApp {
                     event.repeat,
                     desktop.modifiers,
                 ) {
-                    PasteAction::Paste => {
+                    ClipboardAction::Paste => {
                         if let Some(text) = clipboard::read_text()
                             && desktop.session.send_paste(&text).is_err()
                         {
@@ -229,11 +307,18 @@ impl ApplicationHandler for DesktopApp {
                         }
                         return;
                     }
-                    PasteAction::Ignore => return,
-                    PasteAction::Forward => {}
+                    ClipboardAction::Copy => {
+                        desktop.copy_selection();
+                        return;
+                    }
+                    ClipboardAction::Ignore => return,
+                    ClipboardAction::Forward => {}
                 }
 
                 if let Some(key) = keyboard::translate(&event, desktop.modifiers) {
+                    if event.state == ElementState::Pressed && desktop.selection.clear() {
+                        desktop.window.request_redraw();
+                    }
                     desktop
                         .session
                         .send_key(&key)

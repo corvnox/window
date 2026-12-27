@@ -323,6 +323,7 @@ version = "0.1.0"
 dependencies = [
  "arboard",
  "corvnox-input",
+ "corvnox-kernel",
  "corvnox-platform",
  "corvnox-render",
  "corvnox-session",

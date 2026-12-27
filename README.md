@@ -116,3 +116,15 @@ Mide la copia de pixeles, no la presentacion del compositor.
 - Right-click paste verified on Kali Linux.
 - Host-to-guest clipboard synchronization depends on the VM.
 - Keyboard shortcut validation in UTM remains pending.
+
+### Text selection
+
+- Mouse drag selection with visual highlighting.
+- Ctrl+Shift+C clipboard shortcut.
+- Optional copy on selection with CORVNOX_COPY_ON_SELECT=1.
+- Unicode wide-cell boundary handling.
+- Soft-wrapped rows copied without artificial line breaks.
+- Persistent clipboard ownership while Corvnox is running.
+- Selection currently covers the visible grid only.
+- Mouse copy and paste verified on Kali.
+- Keyboard shortcuts in UTM remain pending validation.
