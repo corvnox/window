@@ -1,48 +1,24 @@
 # window — uso
-
 [English](../en/03-usage.md) | Español
 
 ## Ejecutar
-
-Desde el repositorio: `cd /home/x/github/corvnox/window && cargo run --release`.
-Compilar una vez: `cargo build --release && ./target/release/window`.
-Wayland: `WINIT_UNIX_BACKEND=wayland WAYLAND_DISPLAY=wayland-1 ./target/release/window`.
-
-`window` carga su config TOML y lanza `$SHELL` (fallback `/bin/sh`) con el
-título y tamaño de `initial_cols`/`initial_rows` (120x36 celdas de 8x16 px por
-defecto, más padding). El DPI escala métricas/padding/chrome; redimensionar
-actualiza la rejilla PTY/kernel de cada pane.
+Desde el repositorio: `cd /home/x/github/corvnox/window && cargo run --release`. Compilar una vez: `cargo build --release && ./target/release/window`. Wayland: `WINIT_UNIX_BACKEND=wayland WAYLAND_DISPLAY=wayland-1 ./target/release/window`. `window` carga la config TOML y lanza `$SHELL` (fallback `/bin/sh`) con `initial_cols`/`initial_rows` (120x36 celdas de 8x16 px por defecto más padding). El DPI escala métricas/padding/chrome; redimensionar actualiza la rejilla de cada pane.
 
 ## Configuración
-
-TOML en `$XDG_CONFIG_HOME/corvnox/window.conf` o
-`$HOME/.config/corvnox/window.conf`. Si falta se usan defaults. Claves, valores,
-colores, enums o skins inválidos fallan al arrancar con `config: ...`. La
-recarga en vivo consulta cada ~500 ms y conserva la última config válida.
+TOML en `$XDG_CONFIG_HOME/corvnox/window.conf` o `$HOME/.config/corvnox/window.conf`. Si falta se usan defaults; claves desconocidas o valores/colores/enums/ids de skin inválidos fallan al arrancar con `config: ...`. La recarga consulta cada ~500 ms y conserva la última config válida ante errores. Claves superiores: `cell_width`/`cell_height` 1..=256, `padding` 0..=1024, `initial_cols` 1..=4096, `initial_rows` 1..=2048, `title`, `scrollback_lines` 0..=1_000_000, `opacity` 0.2..=1.0. `[ui]` acepta `tab_bar_height` 0..=512, `pane_gap` 0..=128, `pane_border`/`focus_border` 0..=64 y `tab_width` 1..=4096.
 
 ```toml
-cell_width = 8           # px lógicos, 1..=256 (celda fallback)
-cell_height = 16         # px lógicos, 1..=256
-padding = 0              # px lógicos, 0..=1024
-initial_cols = 120       # 1..=4096
-initial_rows = 36        # 1..=2048
-title = "Corvnox Terminal"
-scrollback_lines = 10000 # 0..=1000000
 titlebar_mode = "custom" # native | custom | hidden
-opacity = 1.0            # 0.2..=1.0
 [font]
-size = 16                # px lógicos, 6..=128
-use_system = true        # motor local `fonts`; false mantiene bitmap
+size = 16                # 6..=128
+use_system = true        # false mantiene la fuente bitmap
+family = "JetBrains Mono"  # coincidencia opcional por familia/nombre de archivo
+path = "/usr/share/fonts/TTF/DejaVuSansMono.ttf" # TTF/OTF/TTC, tiene prioridad
 [ui]
-skin = "kitty"           # macos-terminal | iterm2 | kitty | powershell
-tab_bar_height = 28      # 0..=512 (0 oculta la franja)
-pane_gap = 2             # 0..=128
-pane_border = 1          # 0..=64
-focus_border = 2         # 0..=64
-tab_width = 180          # 1..=4096
-[ui.modules]             # entradas omitidas heredan los defaults de la skin
-menu_bar = false
-status_bar = false
+skin = "kitty"           # id incorporado o skins/<id>.toml propio
+[ui.modules]             # omitidas heredan los defaults de la skin
+menu_bar = true
+status_bar = true
 sidebar = false
 [theme]
 preset = "default"       # default | dracula | solarized-dark | light
@@ -50,51 +26,42 @@ background = "#0c0c0c"   # los overrides ganan al preset
 focus = "#4fa3ff"
 ```
 
-Tokens de tema: `background`, `foreground`, `cursor`, `ui_background`,
-`ui_foreground`, `border`, `focus`, `selection_bg`, `selection_fg` (`#rrggbb`).
-Las skins cambian controles/layout del titlebar, estilo de tabs, entradas de
-menú y módulos por defecto; `[ui.modules]` fija `titlebar`, `tab_bar`,
-`menu_bar`, `status_bar`, `sidebar` on/off (`None` hereda).
-`titlebar_mode = "custom"` dibuja el titlebar de la skin (semáforos a la
-izquierda en macOS/iTerm2, glifos a la derecha en kitty/PowerShell). `opacity`
-es best-effort; compositores no soportados quedan opacos.
-Esquema: [Especificación](01-specification.md).
+La fuente prefiere `[font].path` (TTF/OTF/TTC), luego `[font].family` (coincidencia sin distinguir mayúsculas por familia/archivo) y luego el descubrimiento del sistema; valores vacíos, sin coincidencia o no cargables vuelven al descubrimiento del sistema. Tokens de tema: `background`, `foreground`, `cursor`, `ui_background`, `ui_foreground`, `border`, `focus`, `selection_bg`, `selection_fg` (`#rrggbb`). Esquema: [Especificación](01-specification.md).
 
-## Imágenes y menús
+## Skins y skins propios
+Las cuatro incorporadas (`macos-terminal`, `iterm2`, `kitty`, `powershell`) siguen siendo la base y se registran primero. Las skins propias son archivos declarativos `*.toml` en `$XDG_CONFIG_HOME/corvnox/skins` (o `$HOME/.config/corvnox/skins`), cargados al arrancar: solo `*.toml` regulares de nivel superior (sin recursión ni symlinks), ordenados, máximo 64 archivos de 64 KiB cada uno. Los inválidos, duplicados, demasiado grandes o ilegibles se omiten con un aviso y nunca entran en pánico; los nombres incorporados no se pueden sobrescribir (duplicados rechazados).
 
-Los protocolos de imagen funcionan en local sin crates externos: Kitty
-graphics (`\x1b_G...`, incluye `kitten icat`), Sixel (`\x1bP...q...\x1b\\`) e
-iTerm2 OSC 1337 `File=...` PNG se decodifican con `corvnox-graphics`, se
-colocan en celdas y se componen bajo el texto; las respuestas de consulta Kitty
-vuelven al PTY. Las cuotas acotan tamaño/cantidad/memoria. La barra de menú
-opcional es accionable (clic en una entrada ejecuta su comando); la sidebar
-lista tabs, skin y módulos acoplados; la barra de estado muestra rejilla,
-panes, tabs y skin.
+```toml
+name = "aurora"          # requerido [a-z0-9_-], 1..=64, extremos alfanuméricos
+label = "Aurora"         # opcional; claves omitidas heredan kitty
+menu_enabled = true      # flag opcional de módulo
+menu_labels = ["File", "Edit", "Help"] # encabezados desconocidos se omiten
+[titlebar]
+height = 36
+[titlebar.controls]
+side = "left"            # left | right
+style = "glyphs"         # traffic-lights | glyphs | dots
+[tabs]
+style = "kitty-compact"  # mac-rounded | iterm-flat | kitty-compact | windows-slanted
+accent = "bottom"        # none | top | bottom
+```
 
-## Atajos
+Todas las tablas usan `serde(default, deny_unknown_fields)`: titlebar, controls, tabs, spacing (`padding`, `pane_gap`, `pane_border`, `focus_border`, `corner_radius`), flags de módulos y menu_labels omitidos heredan kitty. Los estilos aceptan alias de `corvnox_skins` (recortados, sin distinguir mayúsculas). La validación rechaza nombres, etiquetas o entradas de menú vacíos o demasiado largos, caracteres de control, dimensiones/bordes en cero, dimensiones >4096, `title_scale` >16, `max_width < min_width` y `focus_border < pane_border`. Selecciona una skin propia con `[ui] skin = "aurora"`; un nombre desconocido registra un aviso y vuelve a `kitty` sin fallar. El ciclado (`Ctrl+Alt+]`/`[`, menús, settings, paleta) recorre incorporadas y luego propias. `[ui.modules]` fija `titlebar`, `tab_bar`, `menu_bar`, `status_bar`, `sidebar`; `titlebar_mode = "custom"` dibuja los controles de la skin (semáforos a la izquierda en macOS/iTerm2, glifos a la derecha en kitty/PowerShell); `opacity` es best-effort.
 
-Paleta: escribir para filtrar, flechas, enter, esc. Settings: arriba/abajo
-selecciona, izquierda/derecha o +/- ajusta, espacio alterna/cicla, enter aplica
-en memoria, esc cancela.
+## Imágenes, atajos y smoke
+Kitty graphics (`\x1b_G...`, incl. `kitten icat`), Sixel (`\x1bP...q...\x1b\\`) e iTerm2 OSC 1337 `File=...` PNG se decodifican localmente con `corvnox-graphics`, se componen bajo el texto y quedan acotados por cuotas; las respuestas Kitty vuelven al PTY. La barra de menú es accionable; la sidebar lista tabs, skin y módulos; la barra de estado muestra rejilla/panes/tabs/skin. Paleta: escribir, flechas, enter, esc. Settings: arriba/abajo, izquierda/derecha o +/- ajustan, espacio alterna/cicla, enter aplica en memoria, esc cancela.
 
 | Teclas | Acción |
 |---|---|
-| `Ctrl+Shift+T` / `Ctrl+Shift+W` | Nuevo / cerrar tab |
+| `Ctrl+Shift+T` / `W` | Nuevo / cerrar tab |
 | `Ctrl+Tab` / `Ctrl+Shift+Tab` | Tab siguiente / anterior |
-| `Ctrl+Shift+C` / `Ctrl+Shift+V` | Copiar selección-o-pantalla / pegar |
-| `Ctrl+Shift+D` / `Ctrl+Shift+E` | Split vertical / horizontal |
-| `Ctrl+Shift+X` | Cerrar pane enfocado |
-| `Ctrl+Shift+]` / `Ctrl+Shift+[` | Foco pane siguiente / anterior |
+| `Ctrl+Shift+C` / `V` | Copiar selección-o-pantalla / pegar |
+| `Ctrl+Shift+D` / `E` / `X` | Split vertical / horizontal / cerrar pane |
+| `Ctrl+Shift+]` / `[` | Foco pane siguiente / anterior |
 | `Ctrl+Shift+=` / `-` / `0` | Zoom in / out / reset |
-| `Ctrl+Shift+P` / `Ctrl+Shift+,` | Paleta / settings |
+| `Ctrl+Shift+P` / `,` | Paleta / settings |
 | `Ctrl+Alt+]` / `[` | Skin siguiente / anterior |
-| `Ctrl+Alt+T` / `M` / `S` / `B` / `H` | Alternar módulos tab/menú/estado/sidebar/titlebar |
+| `Ctrl+Alt+T/M/S/B/H` | Alternar módulos tab/menú/estado/sidebar/titlebar |
 | `F11` / `Ctrl+Shift+Q` | Fullscreen / salir |
 
-## Smoke y diagnóstico
-
-`WAYLAND_DISPLAY=wayland-1 WINIT_UNIX_BACKEND=wayland cargo run -- --smoke`
-imprime `WINDOW_SMOKE_OK frames=2` (timeout 10 s). `window [--smoke] [--help] [--version]`. `config: ...` = TOML/rango/color/enum/skin inválido;
-`graphics: request adapter` = sin adaptador Vulkan/GLES; `window: ...` = winit
-no alcanza Wayland/X11. Settings aplica en memoria; persistir a `window.conf`
-y el adaptador AT-SPI siguen pendientes.
+`WAYLAND_DISPLAY=wayland-1 WINIT_UNIX_BACKEND=wayland cargo run -- --smoke` imprime `WINDOW_SMOKE_OK frames=2` (10 s). `window [--smoke] [--help] [--version]`. `config: ...` = TOML/rango/color/enum/id de skin inválido; `graphics: request adapter` = sin adaptador Vulkan/GLES; `window: ...` = winit no alcanza Wayland/X11. Settings aplica en memoria; persistir a `window.conf` y el adaptador AT-SPI siguen pendientes.

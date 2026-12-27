@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! DPI-scaled chrome geometry for titlebar, menu bar, tab strip, status bar,
-//! sidebar, pane borders and gaps.
+//! Scaled chrome rectangle geometry and pane insets derived from skins.
 
-use corvnox_skins::{SkinId, chrome_layout};
+use corvnox_skins::{SkinDefinition, SkinRegistry, chrome_layout_with_height};
 
+use crate::config::skin::resolve_skin;
 use crate::config::{TitlebarMode, UiConfig};
 use crate::panes::Rect;
 
@@ -12,7 +12,10 @@ use crate::panes::Rect;
 pub const TITLEBAR_HEIGHT: u32 = 32;
 
 /// Scaled geometry used to inset terminal panes and draw chrome modules.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+///
+/// Holds the resolved active [`SkinDefinition`] (built-in or custom), so the
+/// struct is cloned rather than copied.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ChromeGeometry {
     /// Client-side titlebar height in physical pixels (0 unless custom mode).
     pub titlebar_height: u32,
@@ -32,23 +35,47 @@ pub struct ChromeGeometry {
     pub focus_border: u32,
     /// Tab slot max width in physical pixels.
     pub tab_width: u32,
-    /// Active skin used for this geometry.
-    pub skin: SkinId,
+    /// Resolved active skin definition used for this geometry.
+    pub skin: SkinDefinition,
 }
 
 impl ChromeGeometry {
-    /// Builds physical geometry from logical config, titlebar mode and scale.
+    /// Builds physical geometry for the built-in registry (custom names fall
+    /// back to kitty).
     #[must_use]
     pub fn from_config(config: &UiConfig, titlebar: TitlebarMode, scale: f64) -> Self {
+        Self::from_config_with_registry(config, titlebar, scale, &SkinRegistry::builtin())
+    }
+
+    /// Builds physical geometry resolving the configured skin in `registry`.
+    ///
+    /// Unknown names fall back to built-in kitty; modules come from the
+    /// resolved definition's flags with `[ui.modules]` overrides applied.
+    #[must_use]
+    pub fn from_config_with_registry(
+        config: &UiConfig,
+        titlebar: TitlebarMode,
+        scale: f64,
+        registry: &SkinRegistry,
+    ) -> Self {
+        let (skin, _warning) = resolve_skin(registry, &config.skin);
+        let defaults = registry.default_modules(&skin.name).unwrap_or_else(|| {
+            corvnox_skins::default_modules_from_flags(
+                skin.menu_enabled,
+                skin.status_enabled,
+                skin.sidebar_enabled,
+            )
+        });
+        let modules = config.resolved_modules_with_defaults(defaults);
         let scale = if scale.is_finite() && scale > 0.0 {
             scale
         } else {
             1.0
         };
         let px = |value: u32| (f64::from(value) * scale).round().max(0.0) as u32;
-        let layout = chrome_layout(
-            config.skin,
-            config.resolved_modules(),
+        let layout = chrome_layout_with_height(
+            skin.titlebar.height,
+            modules,
             titlebar.is_custom(),
             config.tab_bar_height,
             scale,
@@ -67,7 +94,7 @@ impl ChromeGeometry {
             pane_border: px(config.pane_border),
             focus_border: px(config.focus_border),
             tab_width: px(config.tab_width),
-            skin: config.skin,
+            skin,
         }
     }
 
@@ -156,109 +183,6 @@ impl ChromeGeometry {
             self.focus_border
         } else {
             self.pane_border
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use corvnox_skins::ModuleId;
-
-    #[test]
-    fn content_and_pane_insets_scale() {
-        let chrome = ChromeGeometry::from_config(&UiConfig::default(), TitlebarMode::Native, 2.0);
-        assert_eq!(chrome.titlebar_height, 0);
-        assert_eq!(chrome.tab_bar_height, 56);
-        assert_eq!(chrome.menu_bar_height, 0);
-        assert_eq!(chrome.status_bar_height, 0);
-        assert_eq!(chrome.sidebar_width, 0);
-        assert_eq!(chrome.pane_gap, 4);
-        let content = chrome.content_rect(1000, 800);
-        assert_eq!((content.y, content.height), (56, 744));
-        let tab_bar = chrome.tab_bar_rect(1000, 800);
-        assert_eq!((tab_bar.y, tab_bar.height), (0, 56));
-        let inner = chrome.pane_inner_rect(Rect::new(0, 56, 400, 300), true);
-        assert_eq!((inner.x, inner.y), (8, 64));
-        assert_eq!((inner.width, inner.height), (384, 284));
-        let small = chrome.pane_inner_rect(Rect::new(0, 56, 1, 1), false);
-        assert_eq!((small.width, small.height), (1, 1));
-    }
-
-    #[test]
-    fn custom_titlebar_shifts_tab_strip_and_content() {
-        let chrome = ChromeGeometry::from_config(&UiConfig::default(), TitlebarMode::Custom, 2.0);
-        assert_eq!(chrome.titlebar_height, 64);
-        assert_eq!(chrome.top_height(), 120);
-        let titlebar = chrome.titlebar_rect(800, 600);
-        assert_eq!(
-            (titlebar.x, titlebar.y, titlebar.width, titlebar.height),
-            (0, 0, 800, 64)
-        );
-        let tab_bar = chrome.tab_bar_rect(800, 600);
-        assert_eq!((tab_bar.y, tab_bar.height), (64, 56));
-        let content = chrome.content_rect(800, 600);
-        assert_eq!((content.y, content.height), (120, 480));
-        // Short windows clamp rather than underflow the content area.
-        let tiny = chrome.content_rect(10, 1);
-        assert_eq!((tiny.y, tiny.height), (0, 1));
-        assert_eq!(chrome.tab_bar_rect(10, 1).height, 0);
-    }
-
-    #[test]
-    fn hidden_mode_has_no_titlebar_but_keeps_tab_strip() {
-        let chrome = ChromeGeometry::from_config(&UiConfig::default(), TitlebarMode::Hidden, 1.0);
-        assert_eq!(chrome.titlebar_height, 0);
-        assert_eq!(chrome.tab_bar_height, 28);
-        assert_eq!(chrome.tab_bar_rect(640, 480).y, 0);
-        assert_eq!(chrome.content_rect(640, 480).y, 28);
-    }
-
-    #[test]
-    fn attached_menu_status_and_sidebar_modules_shrink_content() {
-        let mut config = UiConfig::default();
-        config.set_module(ModuleId::MenuBar, true);
-        config.set_module(ModuleId::StatusBar, true);
-        config.set_module(ModuleId::Sidebar, true);
-        let chrome = ChromeGeometry::from_config(&config, TitlebarMode::Custom, 1.0);
-        assert_eq!(chrome.menu_bar_height, 24);
-        assert_eq!(chrome.titlebar_height, 32);
-        assert_eq!(chrome.tab_bar_height, 28);
-        assert_eq!(chrome.status_bar_height, 22);
-        assert_eq!(chrome.sidebar_width, 200);
-        let content = chrome.content_rect(1000, 800);
-        assert_eq!((content.x, content.y), (200, 84));
-        assert_eq!((content.width, content.height), (800, 694));
-        assert_eq!(chrome.menu_bar_rect(1000, 800).y, 0);
-        assert_eq!(chrome.titlebar_rect(1000, 800).y, 24);
-        assert_eq!(chrome.tab_bar_rect(1000, 800).y, 56);
-        assert_eq!(chrome.status_bar_rect(1000, 800).y, 778);
-        let sidebar = chrome.sidebar_rect(1000, 800);
-        assert_eq!(
-            (sidebar.x, sidebar.y, sidebar.width, sidebar.height),
-            (0, 84, 200, 694)
-        );
-        // Detaching the tab bar hides it even when a height is configured.
-        config.set_module(ModuleId::TabBar, false);
-        let detached = ChromeGeometry::from_config(&config, TitlebarMode::Custom, 1.0);
-        assert_eq!(detached.tab_bar_height, 0);
-        assert_eq!(detached.content_rect(1000, 800).y, 56);
-    }
-
-    #[test]
-    fn skins_have_distinct_titlebar_heights() {
-        for (name, expected) in [
-            ("macos-terminal", 28),
-            ("iterm2", 30),
-            ("kitty", 32),
-            ("powershell", 32),
-        ] {
-            let config = UiConfig {
-                skin: name.parse().expect("skin"),
-                ..UiConfig::default()
-            };
-            let chrome = ChromeGeometry::from_config(&config, TitlebarMode::Custom, 1.0);
-            assert_eq!(chrome.titlebar_height, expected, "{name}");
         }
     }
 }

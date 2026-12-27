@@ -5,13 +5,15 @@ English | [Español](../es/01-specification.md)
 ## RFMT layout
 
 - `src/lib.rs` — wiring and public re-exports only; `#![forbid(unsafe_code)]`.
-- `src/app/{mod.rs,state/{mod.rs,input.rs,render.rs,paint.rs,config.rs,graphics.rs,a11y.rs,ids.rs}}`
+- `src/app/{mod.rs,state/{mod.rs,input.rs,render.rs,paint.rs,config.rs,graphics.rs,a11y.rs,ids.rs,skin.rs}}`
   — winit `ApplicationHandler`, startup, window events, menu/titlebar/overlay
-  routing, frame composition, skin/module config application, per-pane graphics
-  store pumping and accessibility snapshots.
-- `src/config/{mod.rs,ui.rs,theme.rs,reload.rs}` — TOML load/validation, skin
-  and module schema (`[ui] skin`, `[ui.modules]`), font/UI/titlebar schema,
-  theme presets/overrides and ~500 ms polling reload keeping the last good config.
+  routing, frame composition, skin registry/active definition/cycling helpers,
+  config application, per-pane graphics store pumping and accessibility snapshots.
+- `src/config/{mod.rs,ui.rs,theme.rs,reload.rs,skin/{mod.rs,dto.rs,load.rs,resolve.rs}}`
+  — TOML load/validation, `[ui] skin` string + `[ui.modules]`, font/UI/titlebar
+  schema, theme presets/overrides, ~500 ms polling reload, custom skin TOML DTO
+  (kitty defaults, `deny_unknown_fields`, `corvnox_skins` style parsing),
+  bounded sorted directory loader and registry name resolution with kitty fallback.
 - `src/gpu/{mod.rs,presenter.rs,shader.wgsl}` — wgpu instance/surface/device,
   blit pipeline, per-`ViewId` texture/bind-group cache, dirty uploads and
   alpha-mode/opacity selection.
@@ -21,10 +23,12 @@ English | [Español](../es/01-specification.md)
   module bindings), overlay keys and actions; unit-tested.
 - `src/panes/{layout,splits,focus,zoom,mod}.rs` — split layout tree, focus and
   zoom rectangles.
-- `src/ui/{chrome,menu,tabs,titlebar,selection,highlight,text,theme,overlay,palette,settings,accessibility,screen_source,mod}.rs`
-  — pure chrome geometry (menu/titlebar/tab/status/sidebar), skin-driven
-  titlebar hit-testing, menu bar layout, tab strip, selection, theme, palette,
-  settings (skin + module fields), overlay and accessibility tree models.
+- `src/ui/{chrome/{mod,geometry}.rs,menu,tabs,titlebar,selection,highlight,text,theme,overlay,palette,settings,accessibility,screen_source,mod}.rs`
+  — cloneable `ChromeGeometry` holding the resolved `SkinDefinition`,
+  skin-driven titlebar hit-testing, `SkinDefinition` menu headings (matched to
+  built-in groups) + registry menu entries, tab strip, selection, theme,
+  palette, settings (registry skin cycling + module fields), overlay and
+  accessibility models.
 - `src/session_bridge.rs`, `src/clipboard.rs`, `src/cli.rs`, `src/error.rs`,
   `src/main.rs`, `src/hosts/` — session bridge (including protocol replies),
   clipboard, CLI/errors and hosts (Linux implemented; macOS/Windows skeletons).
@@ -57,16 +61,28 @@ English | [Español](../es/01-specification.md)
 - No unsafe in this crate; winit/wgpu encapsulate platform internals.
 - Input is encoded only through `corvnox-input` via `session`.
 - Config rejects unknown keys, out-of-range values, non-`#rrggbb` colors,
-  invalid enums and unknown skins; reload keeps the last valid config.
+  invalid enums and syntactically invalid skin ids; reload keeps the last valid
+  config. Font `[font] family`/`path` are validated printable/bounded and
+  resolved path → family → system discovery with fallback.
+- Built-in `SkinId`/`profile` remain the base. Custom `*.toml` skins load at
+  startup from `$XDG_CONFIG_HOME/corvnox/skins` (or `$HOME/.config/corvnox/skins`),
+  sorted top-level regular files only (no recursion/symlinks), max 64 files of
+  64 KiB; DTO uses kitty defaults + `deny_unknown_fields`, style strings use
+  `corvnox_skins` `FromStr`, and `SkinDefinition::validate` bounds names,
+  labels, control chars, menu labels and geometry. Built-ins register first;
+  duplicates (including built-in names) are rejected. Invalid/duplicate files
+  are skipped with warnings; unknown runtime skin names warn and fall back to
+  `kitty`. Cycling walks registry order (built-ins then custom).
 - Accessibility tree is a pure deterministic model; AT-SPI adapter pending.
   Settings apply in memory; persisting to `window.conf` is pending.
 - Transparency/opacity and decorations are compositor-dependent and best-effort.
 
 ## Current Linux scope
 
-Tabs, splits, focus borders, TOML config/theme with live reload, skins and UI
-modules, image protocol pipeline, DPI, clipboard, mouse/wheel, zoom,
-fullscreen, shortcuts, palette, settings, titlebar modes, best-effort opacity,
-local font engine (bitmap fallback) and accessibility model are wired. Pending:
-real AT-SPI adapter, settings persistence, macOS/Windows backends, packaging,
-animation scheduling and startup bench.
+Tabs, splits, focus borders, TOML config/theme with live reload, built-in and
+disk-loaded custom skins with UI modules, image protocol pipeline, DPI,
+clipboard, mouse/wheel, zoom, fullscreen, shortcuts, palette, settings,
+titlebar modes, best-effort opacity, local font engine (bitmap fallback) and
+accessibility model are wired. Pending: real AT-SPI adapter, settings
+persistence, macOS/Windows backends, packaging, animation scheduling and
+startup bench.

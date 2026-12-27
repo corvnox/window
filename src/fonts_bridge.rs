@@ -2,9 +2,11 @@
 
 //! Adapter from the system font engine to the renderer glyph contract.
 
+use std::path::Path;
+
 use corvnox_render::{GlyphBitmap, GlyphMetrics, GlyphSource};
 
-/// System monospace font source with engine-derived cell metrics.
+/// System font source with engine-derived cell metrics.
 pub struct WindowGlyphs {
     engine: fonts::FontEngine,
     metrics: GlyphMetrics,
@@ -19,12 +21,33 @@ impl WindowGlyphs {
     /// fallback cell size and built-in bitmap font.
     #[must_use]
     pub fn system(px_size: f32) -> Option<Self> {
-        let engine = fonts::FontEngine::system(px_size).ok()?;
+        Self::from_engine(fonts::FontEngine::system(px_size).ok()?)
+    }
+
+    /// Loads an explicit font file path at `px_size` physical pixels.
+    ///
+    /// Returns `None` when the path cannot be read or is not a usable font so
+    /// callers can fall back to family/system discovery or bitmap metrics.
+    #[must_use]
+    pub fn from_path(path: &Path, px_size: f32) -> Option<Self> {
+        Self::from_engine(fonts::FontEngine::from_file(path, px_size).ok()?)
+    }
+
+    /// Loads the first system font matching `family` at `px_size`.
+    ///
+    /// Family matching is case-insensitive over filenames and embedded family
+    /// names; returns `None` when nothing matches or loads.
+    #[must_use]
+    pub fn from_family(family: &str, px_size: f32) -> Option<Self> {
+        Self::from_engine(fonts::FontEngine::from_family(family, px_size).ok()?)
+    }
+
+    fn from_engine(engine: fonts::FontEngine) -> Option<Self> {
         let metrics = engine.glyph_metrics();
         Some(Self { engine, metrics })
     }
 
-    /// Physical pixel size of one cell derived from the system font.
+    /// Physical pixel size of one cell derived from the font.
     #[must_use]
     pub fn cell_metrics(&self) -> (u32, u32) {
         (
@@ -37,6 +60,12 @@ impl WindowGlyphs {
     #[must_use]
     pub const fn glyph_metrics(&self) -> GlyphMetrics {
         self.metrics
+    }
+
+    /// Returns the primary font file path backing this glyph source.
+    #[must_use]
+    pub fn primary_path(&self) -> &Path {
+        self.engine.primary_path()
     }
 }
 

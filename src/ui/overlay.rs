@@ -72,12 +72,21 @@ impl OverlayState {
     }
 
     /// Opens or closes the settings modal, closing the palette first.
+    ///
+    /// Skin cycling uses the built-in list; the app layer uses
+    /// [`Self::toggle_settings_with_skins`] to include registered custom skins.
     pub fn toggle_settings(&mut self, config: &WindowConfig) {
+        self.toggle_settings_with_skins(config, &[]);
+    }
+
+    /// Opens or closes the settings modal with an explicit skin cycling list
+    /// (built-ins first, then custom skins); closing ignores the list.
+    pub fn toggle_settings_with_skins(&mut self, config: &WindowConfig, skins: &[String]) {
         if self.settings.is_open() {
             self.settings.close();
         } else {
             self.palette.close();
-            self.settings.open(config);
+            self.settings.open_with_skins(config, skins);
         }
     }
 

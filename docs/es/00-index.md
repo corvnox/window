@@ -14,11 +14,16 @@ codificación de entrada.
 Host de escritorio Linux (Wayland primero, X11 vía winit):
 
 - Loop `ApplicationHandler` de `winit 0.30`; titlebar nativo, custom u oculto,
-  métricas/padding/chrome escalados por DPI y cuatro skins intercambiables
-  (`macos-terminal`, `iterm2`, `kitty`, `powershell`) con controles de
-  titlebar, estilos de tabs, etiquetas de menú y módulos por defecto propios.
-  El chrome se pinta en un canvas RGBA antialias con fuente sans del sistema
-  (`fonts::FontEngine::system_ui`), superficies redondeadas, sombras e iconos vectoriales.
+  métricas/padding/chrome escalados por DPI y cuatro skins incorporadas
+  (`macos-terminal`, `iterm2`, `kitty`, `powershell`) como perfiles base, más
+  skins propias declarativas cargadas de `$XDG_CONFIG_HOME/corvnox/skins` (o
+  `$HOME/.config/corvnox/skins`): `*.toml` regulares de nivel superior,
+  ordenados, máximo 64 archivos de 64 KiB, DTO `serde(default,
+  deny_unknown_fields)` que hereda kitty, validación `SkinDefinition`,
+  inválidos/duplicados omitidos con avisos y nombres desconocidos en runtime
+  caen a `kitty` con aviso. El chrome se pinta en un canvas RGBA antialias con
+  fuente sans del sistema (`fonts::FontEngine::system_ui`), superficies
+  redondeadas, sombras e iconos vectoriales.
 - Módulos de UI acoplables/desacoplables: titlebar, barra de tabs, menú
   accionable, barra de estado inferior y sidebar izquierda; se alternan desde
   settings, paleta, menú o atajos `Ctrl+Alt+...`, con overrides en
@@ -30,11 +35,13 @@ Host de escritorio Linux (Wayland primero, X11 vía winit):
   las respuestas de consulta Kitty vuelven al PTY. Sin red ni crates externos.
 - Config TOML en `$XDG_CONFIG_HOME/corvnox/window.conf` o
   `$HOME/.config/corvnox/window.conf`; defaults si falta; claves/valores/
-  colores/enums/skins inválidos se rechazan. La recarga en vivo consulta cada
-  ~500 ms y conserva la última config válida ante errores.
+  colores/enums/sintaxis de skin-id inválidos se rechazan; se validan ids de
+  skins propias y `[font] family`/`path`. La recarga consulta cada ~500 ms y
+  conserva la última config válida; nombres de skin desconocidos caen a kitty.
 - Renderer software con tema presentado en superficie `wgpu 31`; vistas
   cacheadas por pane/chrome y subida solo de panes dirty; render paralelo de
-  varios panes sin glifos del sistema. Motor local `fonts` con fallback bitmap.
+  varios panes sin glifos del sistema. Motor local `fonts` (ruta explícita,
+  coincidencia por familia, descubrimiento del sistema) con fallback bitmap.
 - `SessionHost` directo por pane con shell real; salida PTY al kernel,
   respuestas, teclas, IME, foco y ratón/rueda al PTY; resize por pane; tabs,
   splits, selección, portapapeles, zoom, fullscreen, paleta, settings, temas,

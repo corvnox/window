@@ -13,10 +13,14 @@ contains no VT parser, terminal screen, PTY syscall or input-encoding logic.
 Linux desktop host (Wayland first, X11 through winit):
 
 - `winit 0.30` `ApplicationHandler` loop; native, custom or hidden titlebar,
-  DPI-scaled cell metrics/padding/chrome, and four interchangeable skins
-  (`macos-terminal`, `iterm2`, `kitty`, `powershell`) with skin-specific
-  titlebar controls, tab styles, menu labels and module defaults. Chrome is
-  painted on an anti-aliased RGBA canvas with the system sans UI font
+  DPI-scaled cell metrics/padding/chrome, and four built-in skins
+  (`macos-terminal`, `iterm2`, `kitty`, `powershell`) as the base profiles,
+  plus declarative custom skins loaded from `$XDG_CONFIG_HOME/corvnox/skins`
+  (or `$HOME/.config/corvnox/skins`): top-level regular `*.toml`, sorted, max
+  64 files of 64 KiB, DTO `serde(default, deny_unknown_fields)` inheriting
+  kitty, `SkinDefinition` validation, invalid/duplicate skipped with warnings,
+  unknown runtime names fall back to `kitty` with a warning. Chrome is painted
+  on an anti-aliased RGBA canvas with the system sans UI font
   (`fonts::FontEngine::system_ui`), rounded surfaces, shadows and vector icons.
 - Attachable/detachable UI modules: titlebar, tab bar, actionable menu bar,
   bottom status bar and left sidebar; toggled from settings, command palette,
@@ -29,12 +33,14 @@ Linux desktop host (Wayland first, X11 through winit):
   replies are written back to the PTY. No network or external decode crates.
 - TOML config at `$XDG_CONFIG_HOME/corvnox/window.conf` or
   `$HOME/.config/corvnox/window.conf`; defaults when missing; invalid values,
-  unknown keys, colors and enums rejected. Live reload polls every ~500 ms and
-  keeps the last good config on errors.
+  unknown keys, colors, enums and skin-id syntax rejected; custom skin ids and
+  `[font] family`/`path` selection validated. Live reload polls every ~500 ms
+  and keeps the last good config on errors; unknown skin names fall back safely.
 - Software renderer with theme background/foreground/cursor presented through
   a `wgpu 31` surface and blit shader; cached per-pane/chrome views and
   dirty-pane uploads; parallel rendering for multiple dirty panes when system
-  glyphs are not used. Local `fonts` engine with bitmap fallback.
+  glyphs are not used. Local `fonts` engine (explicit path, family match,
+  system discovery) with bitmap fallback.
 - Direct `SessionHost` per pane with real shell; PTY output to kernel, replies,
   keys, IME commits, focus and mouse/wheel to PTY; per-pane resize;
   tabs/splits/layout, selection, clipboard, zoom, fullscreen, command palette,

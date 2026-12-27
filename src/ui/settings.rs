@@ -3,7 +3,7 @@
 //! Pure settings modal model backed by [`WindowConfig`]: edits a draft copy
 //! one field at a time; numeric and boolean bounds match config validation.
 
-use crate::config::{ModuleId, WindowConfig};
+use crate::config::{ModuleId, SkinId, WindowConfig};
 
 /// Editable settings rows in display order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -24,8 +24,7 @@ pub enum SettingsField {
     TitlebarMode,
     /// Theme preset (`default`, `dracula`, `solarized-dark`, `light`).
     ThemePreset,
-    /// Interchangeable interface skin (`macos-terminal`, `iterm2`, `kitty`,
-    /// `powershell`).
+    /// Interchangeable interface skin id (built-in or custom registered skin).
     InterfaceSkin,
     /// Attach/detach the client-side titlebar module.
     TitlebarModule,
@@ -120,15 +119,30 @@ pub struct SettingsState {
     selected: usize,
     draft: WindowConfig,
     applied: WindowConfig,
+    skins: Vec<String>,
 }
 
 impl SettingsState {
     /// Opens the modal with a copy of `config` and the first field selected.
+    ///
+    /// Skin cycling uses the four built-in skins; the app layer uses
+    /// [`Self::open_with_skins`] to include registered custom skins.
     pub fn open(&mut self, config: &WindowConfig) {
+        self.open_with_skins(config, &[]);
+    }
+
+    /// Opens the modal with an explicit skin cycling list (built-ins first,
+    /// then custom skins). An empty list falls back to the built-ins.
+    pub fn open_with_skins(&mut self, config: &WindowConfig, skins: &[String]) {
         self.applied = config.clone();
         self.draft = config.clone();
         self.selected = 0;
         self.open = true;
+        self.skins = if skins.is_empty() {
+            builtin_skin_names()
+        } else {
+            skins.to_vec()
+        };
     }
 
     /// Closes the modal, discarding draft edits and restoring the applied config.
@@ -192,7 +206,7 @@ impl SettingsState {
             }
             SettingsField::TitlebarMode => self.draft.titlebar_mode.as_str().to_owned(),
             SettingsField::ThemePreset => self.draft.theme.preset.as_str().to_owned(),
-            SettingsField::InterfaceSkin => self.draft.ui.skin.as_str().to_owned(),
+            SettingsField::InterfaceSkin => self.draft.ui.skin.clone(),
             SettingsField::TitlebarModule => {
                 self.draft.ui.module_enabled(ModuleId::Titlebar).to_string()
             }
@@ -259,13 +273,7 @@ impl SettingsState {
                     self.draft.theme.apply_preset(previous);
                 }
             }
-            SettingsField::InterfaceSkin => {
-                if delta > 0 {
-                    self.draft.ui.skin = self.draft.ui.skin.next();
-                } else if delta < 0 {
-                    self.draft.ui.skin = self.draft.ui.skin.previous();
-                }
-            }
+            SettingsField::InterfaceSkin => self.cycle_skin(delta),
             SettingsField::TitlebarModule
             | SettingsField::TabBarModule
             | SettingsField::MenuBarModule
@@ -314,7 +322,7 @@ impl SettingsState {
                 true
             }
             SettingsField::InterfaceSkin => {
-                self.draft.ui.skin = self.draft.ui.skin.next();
+                self.cycle_skin(1);
                 true
             }
             SettingsField::TitlebarModule => {
@@ -353,6 +361,29 @@ impl SettingsState {
     pub const fn draft(&self) -> &WindowConfig {
         &self.draft
     }
+
+    fn cycle_skin(&mut self, delta: i32) {
+        if delta == 0 {
+            return;
+        }
+        let names = if self.skins.is_empty() {
+            builtin_skin_names()
+        } else {
+            self.skins.clone()
+        };
+        if let Some(next) =
+            crate::config::skin::cycle_skin_name(&self.draft.ui.skin, &names, delta > 0)
+        {
+            self.draft.ui.skin = next;
+        }
+    }
+}
+
+fn builtin_skin_names() -> Vec<String> {
+    SkinId::ALL
+        .iter()
+        .map(|skin| skin.as_str().to_owned())
+        .collect()
 }
 
 fn opacity_percent(opacity: f32) -> u32 {
@@ -567,9 +598,46 @@ mod tests {
         assert!(state.toggle());
         assert_eq!(state.value_label(), "true");
         let committed = state.commit();
-        assert_eq!(committed.ui.skin, crate::config::SkinId::Iterm2);
+        assert_eq!(committed.ui.skin, "iterm2");
         assert!(!committed.ui.module_enabled(ModuleId::MenuBar));
         assert!(committed.ui.module_enabled(ModuleId::Sidebar));
+    }
+
+    #[test]
+    fn interface_skin_cycles_through_custom_registry_order() {
+        let config = WindowConfig::default();
+        let mut skins: Vec<String> = SkinId::ALL
+            .iter()
+            .map(|skin| skin.as_str().to_owned())
+            .collect();
+        skins.push(String::from("aurora"));
+        let mut state = SettingsState::default();
+        state.open_with_skins(&config, &skins);
+        select(&mut state, SettingsField::InterfaceSkin);
+        assert_eq!(state.value_label(), "kitty");
+        state.increment();
+        assert_eq!(state.value_label(), "powershell");
+        state.increment();
+        assert_eq!(state.value_label(), "aurora");
+        state.increment();
+        assert_eq!(state.value_label(), "macos-terminal");
+        state.decrement();
+        assert_eq!(state.value_label(), "aurora");
+        assert!(state.toggle());
+        assert_eq!(state.value_label(), "macos-terminal");
+        // An unknown configured name resolves through kitty before cycling.
+        let unknown = WindowConfig {
+            ui: UiConfig {
+                skin: String::from("ghost"),
+                ..UiConfig::default()
+            },
+            ..WindowConfig::default()
+        };
+        let mut state = SettingsState::default();
+        state.open_with_skins(&unknown, &skins);
+        select(&mut state, SettingsField::InterfaceSkin);
+        state.increment();
+        assert_eq!(state.value_label(), "powershell");
     }
 
     #[test]

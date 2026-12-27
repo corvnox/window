@@ -1,100 +1,70 @@
 # window
-Desktop GUI host for Corvnox Terminal. It owns the winit window/event loop,
-wgpu presentation, interchangeable UI skins/modules and host keyboard/IME/focus
-routing; terminal state, PTY transport and input encoding stay in `session`,
-`platform`, `kernel` and `input`.
-Linux is implemented: tabs, split panes with real layout and wgpu multi-view
-rendering with cached per-view textures/bind groups and dirty-pane uploads,
-modern anti-aliased RGBA chrome canvas with system sans UI font (`fonts`
-`system_ui`), rounded pills/cards/traffic lights, soft shadows, actionable menu
-headings with dropdowns, skin-driven titlebar/tabs (macOS Terminal, iTerm2,
-kitty, PowerShell profiles from the local `skins` repo), attachable/detachable
-titlebar, tab bar, actionable menu bar, status bar and sidebar modules,
-themed software renderer with the local `fonts` engine and bitmap fallback,
-local image protocol pipeline (iTerm2 OSC 1337, Sixel, Kitty graphics decoded
-by local `corvnox-graphics` with quotas and composited under text via
-`corvnox-render` `ImageLayer`, Kitty replies routed back to the PTY),
-mouse/wheel, drag selection, clipboard copy/paste, zoom, fullscreen, IME/focus,
-shortcuts, TOML config, command palette (`Ctrl+Shift+P`), settings modal
-(`Ctrl+Shift+,`), theme presets plus token overrides, titlebar modes
-(`native`/`custom`/`hidden`), best-effort transparency/opacity, parallel
-rendering for multiple dirty panes when system glyphs are not used, and an
-accessibility tree model. macOS/Windows hosts remain skeletons
-(`src/hosts/{macos,windows}.rs`; packaging under `packaging/`).
-Pending: real AT-SPI adapter, persisting settings back to `window.conf`,
-compositor-dependent transparency/decorations that may require a restart,
-animated images, macOS/Windows real backends, packaging wiring and startup bench.
+Desktop GUI host for Corvnox Terminal. It owns the winit window/event loop, wgpu presentation, interchangeable UI skins/modules and host keyboard/IME/focus routing; terminal state, PTY transport and input encoding stay in `session`, `platform`, `kernel` and `input`.
+Linux is implemented: tabs, split panes with real layout and wgpu multi-view rendering (cached per-view textures/bind groups, dirty-pane uploads), modern anti-aliased RGBA chrome canvas with system sans UI font (`fonts` `system_ui`), rounded pills/cards/traffic lights, soft shadows, actionable menu headings with dropdowns, skin-driven titlebar/tabs (built-in macOS Terminal, iTerm2, kitty, PowerShell plus declarative custom skins loaded from disk), attachable/detachable titlebar/tab/actionable menu/status/sidebar modules, themed software renderer with local `fonts` engine (explicit path, family match, system discovery) and bitmap fallback, local image protocols (iTerm2 OSC 1337, Sixel, Kitty via `corvnox-graphics` quotas + `corvnox-render` `ImageLayer`, Kitty replies routed back), mouse/wheel, drag selection, clipboard copy/paste, zoom, fullscreen, IME/focus, shortcuts, TOML config, command palette (`Ctrl+Shift+P`), settings modal (`Ctrl+Shift+,`) with registry skin cycling, theme presets/overrides, titlebar modes (`native`/`custom`/`hidden`), best-effort opacity, parallel dirty-pane rendering without system glyphs, and an accessibility tree model. macOS/Windows hosts remain skeletons (`src/hosts/{macos,windows}.rs`; packaging under `packaging/`). Pending: real AT-SPI adapter, settings persistence to `window.conf`, restart-dependent transparency/decorations, animated images, macOS/Windows backends, packaging wiring and startup bench.
+
 ## Configuration
-TOML at `$XDG_CONFIG_HOME/corvnox/window.conf` or
-`$HOME/.config/corvnox/window.conf`. A missing file uses defaults; unknown
-keys, invalid values/colors/enums/skins fail startup. Live reload polls every
-~500 ms, applies valid changes and keeps the last good config on errors.
+TOML at `$XDG_CONFIG_HOME/corvnox/window.conf` or `$HOME/.config/corvnox/window.conf`. A missing file uses defaults; unknown keys and invalid values/colors/enums/skin ids fail startup. Live reload polls every ~500 ms, applies valid changes and keeps the last good config on errors. `[font]` tries an explicit TTF/OTF/TTC `path` first, then case-insensitive `family` match, then system discovery, falling back safely; `use_system = false` keeps the bitmap font.
 
 ```toml
+[font]
+size = 16
+use_system = true
+family = "JetBrains Mono"  # optional family/filename match
+path = "/usr/share/fonts/TTF/DejaVuSansMono.ttf" # TTF/OTF/TTC, wins
 [ui]
-skin = "kitty"          # macos-terminal | iterm2 | kitty | powershell
-[ui.modules]            # omitted entries inherit the skin defaults
+skin = "kitty"           # built-in id or custom skins/<id>.toml
+[ui.modules]             # omitted entries inherit the skin defaults
 menu_bar = true
 status_bar = true
 sidebar = false
 ```
 
-Full schema and shortcuts: [Usage](docs/en/03-usage.md).
+## Custom skins
+The four built-ins remain the base and register first. Custom skins are declarative top-level `*.toml` files under `$XDG_CONFIG_HOME/corvnox/skins` (or `$HOME/.config/corvnox/skins`), loaded at startup: sorted regular files only (no recursion/symlink following), max 64 files of 64 KiB each. Tables use `serde(default, deny_unknown_fields)` so omitted fields inherit kitty; style strings parse via `corvnox_skins` `FromStr`; `SkinDefinition::validate` rejects bad names, control characters, invalid text and geometry. Invalid, duplicate (including built-in names), oversized or unreadable files are skipped with warnings and never panic. Unknown runtime skin names warn and fall back to `kitty`; cycling (shortcuts, menus, settings, palette) walks built-ins then custom skins.
+
+```toml
+name = "aurora"          # required [a-z0-9_-], 1..=64, alnum ends
+label = "Aurora"         # optional; omitted keys inherit kitty defaults
+menu_labels = ["File", "Edit", "Help"] # unknown headings skipped
+[titlebar]
+height = 36
+[titlebar.controls]
+side = "left"            # left | right
+style = "glyphs"         # traffic-lights | glyphs | dots
+[tabs]
+style = "kitty-compact"  # mac-rounded | iterm-flat | kitty-compact | windows-slanted
+accent = "bottom"        # none | top | bottom
+```
+
+Full schema, validation bounds, shortcuts and troubleshooting: [Usage](docs/en/03-usage.md). Built-in profiles/registry API: `skins/` crate.
 
 ## Run
 ```sh
 cd /home/x/github/corvnox/window
 cargo run --release
-# or build once:
 cargo build --release && ./target/release/window
-# force Wayland:
 WINIT_UNIX_BACKEND=wayland WAYLAND_DISPLAY=wayland-1 ./target/release/window
-```
-
-Smoke check:
-
-```sh
 WAYLAND_DISPLAY=wayland-1 WINIT_UNIX_BACKEND=wayland cargo run -- --smoke
-# expected: WINDOW_SMOKE_OK frames=2
+# expected smoke output: WINDOW_SMOKE_OK frames=2
 ```
 
 ## Layout (RFMT)
-- `src/app/` — event loop, mutable app state, menu/titlebar/overlay routing,
-  frame composition, config application, graphics pipeline and a11y snapshots.
-- `src/config/` — TOML loading/validation, skin/module/font/UI/titlebar schema,
-  theme presets/overrides and polling live-reload helper.
-- `src/gpu/` — wgpu surface, multi-view blit pipeline, cached view textures,
-  dirty uploads and alpha/opacity selection.
+- `src/app/` — event loop, app state, menu/titlebar/overlay routing, frame composition, config application, skin registry/cycling, graphics and a11y.
+- `src/config/` — TOML loading/validation, UI/font/theme/titlebar schema, polling reload, and `skin/` custom DTO, bounded loader and name resolution.
+- `src/gpu/` — wgpu surface, multi-view blit pipeline, cached view textures, dirty uploads and alpha/opacity selection.
 - `src/fonts_bridge.rs` — local `fonts` engine adapter with bitmap fallback.
 - `src/input/` — key/mouse mapping, shortcuts, overlay keys and actions.
 - `src/panes/` — split layout tree, focus order and zoom rectangles.
-- `src/ui/` — chrome/module geometry, menu bar, skin titlebar, tab strip,
-  selection/highlight, theme tokens, palette, settings, overlay and
-  accessibility tree model.
-- `src/clipboard.rs`, `src/session_bridge.rs`, `src/cli.rs`, `src/error.rs` —
-  bounded clipboard, direct `SessionHost`/PTY bridge, options and typed errors.
-- `src/hosts/` — Linux implementation and macOS/Windows skeletons.
+- `src/ui/` — chrome geometry (resolved `SkinDefinition`), menus, titlebar, tabs, selection/highlight, theme, palette, settings, overlay and a11y model.
+- `src/clipboard.rs`, `src/session_bridge.rs`, `src/cli.rs`, `src/error.rs`, `src/hosts/` — clipboard, PTY bridge, options/errors, hosts.
 
-## Build and test
-
+## Build, test and dependencies
 ```sh
 cargo fmt --all -- --check
 cargo clippy --all-targets -- -D warnings
-cargo test   # 115 unit tests
+cargo test   # 134 unit tests
 ```
+`winit 0.30`, `wgpu 31`, `pollster`, `arboard`, `serde`, `toml`, and local staging crates `corvnox-session`, `corvnox-platform`, `corvnox-input`, `corvnox-render`, `corvnox-graphics`, `corvnox-skins`, `fonts`, `corvnox-kernel`, `corvnox-types`.
 
-## Dependencies
-
-`winit 0.30`, `wgpu 31`, `pollster`, `arboard`, `serde`, `toml`, and local
-staging crates `corvnox-session`, `corvnox-platform`, `corvnox-input`,
-`corvnox-render`, `corvnox-graphics`, `corvnox-skins`, `fonts`,
-`corvnox-kernel`, `corvnox-types`.
-
-## Documentation
-
-Bilingual docs: [`docs/README.md`](docs/README.md),
-[English](docs/en/00-index.md), [Español](docs/es/00-index.md).
-
-## License
-
-Code: GPL-3.0-or-later (`LICENSE`, `NOTICE`). Docs: CC-BY-SA-4.0 unless stated otherwise; code snippets inherit GPL-3.0-or-later.
+## Documentation and license
+Bilingual docs: [`docs/README.md`](docs/README.md), [English](docs/en/00-index.md), [Español](docs/es/00-index.md). Code: GPL-3.0-or-later (`LICENSE`, `NOTICE`). Docs: CC-BY-SA-4.0 unless stated otherwise; code snippets inherit GPL-3.0-or-later.

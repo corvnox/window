@@ -2,12 +2,14 @@
 
 //! Live config application: metrics, fonts, theme, chrome, titlebar, opacity.
 
+use std::path::Path;
+
 use corvnox_render::{CellMetrics, SoftwareRenderer};
 
 use crate::config::{TitlebarMode, WindowConfig};
 use crate::error::WindowError;
 use crate::fonts_bridge::WindowGlyphs;
-use crate::ui::{ChromeGeometry, UiTheme};
+use crate::ui::UiTheme;
 
 use super::AppState;
 
@@ -17,9 +19,12 @@ const ZOOM_FACTORS: [f64; 3] = [1.0, 1.5, 2.0];
 /// Computes cell metrics and optional system glyphs for a config/scale/zoom.
 ///
 /// With the system font enabled and loadable, `[font].size` scaled by DPI and
-/// zoom drives rasterization and the engine's own integer cell metrics. When
-/// the engine is unavailable or disabled, the fallback `cell_width` /
-/// `cell_height` values scaled by DPI are used with the built-in bitmap font.
+/// zoom drives rasterization and the engine's own integer cell metrics. Font
+/// selection prefers an explicit `[font].path`, then a `[font].family` match,
+/// then system discovery; any invalid/unmatched selection falls back to system
+/// discovery at runtime. When the engine is unavailable or disabled, the
+/// fallback `cell_width` / `cell_height` values scaled by DPI are used with the
+/// built-in bitmap font.
 #[must_use]
 pub(crate) fn metrics_and_glyphs(
     config: &WindowConfig,
@@ -52,7 +57,7 @@ pub(crate) fn metrics_and_glyphs(
         let font_px = (f64::from(config.font.size) * factor * scale)
             .round()
             .clamp(1.0, f64::from(fonts::MAX_PX_SIZE)) as f32;
-        if let Some(glyphs) = WindowGlyphs::system(font_px) {
+        if let Some(glyphs) = load_glyphs(&config.font, font_px) {
             let (cell_width, cell_height) = glyphs.cell_metrics();
             if let Ok(metrics) = CellMetrics::new(cell_width, cell_height, padding) {
                 return (metrics, Some(glyphs));
@@ -66,6 +71,26 @@ pub(crate) fn metrics_and_glyphs(
     )
     .unwrap_or(CellMetrics::DEFAULT);
     (metrics, None)
+}
+
+/// Resolves explicit path, then family preference, then system discovery.
+fn load_glyphs(font: &crate::config::FontConfig, px_size: f32) -> Option<WindowGlyphs> {
+    let from_path = font
+        .path
+        .as_deref()
+        .map(str::trim)
+        .filter(|path| !path.is_empty())
+        .and_then(|path| WindowGlyphs::from_path(Path::new(path), px_size));
+    if from_path.is_some() {
+        return from_path;
+    }
+    let from_family = font
+        .family
+        .as_deref()
+        .map(str::trim)
+        .filter(|family| !family.is_empty())
+        .and_then(|family| WindowGlyphs::from_family(family, px_size));
+    from_family.or_else(|| WindowGlyphs::system(px_size))
 }
 
 impl AppState {
@@ -103,7 +128,7 @@ impl AppState {
         }
         self.config = config.clone();
         self.scrollback_lines = config.scrollback_lines;
-        self.chrome = ChromeGeometry::from_config(&config.ui, config.titlebar_mode, self.scale);
+        self.chrome = super::skin::chrome_geometry(&config, self.scale, &self.skins);
         self.ui_theme = UiTheme::from_config(&config.theme);
         self.render_theme = self.ui_theme.render_theme();
         self.rebuild_fonts();
@@ -143,6 +168,7 @@ impl AppState {
 mod tests {
     use super::*;
     use crate::config::{FontConfig, UiConfig};
+    use crate::ui::ChromeGeometry;
 
     fn fallback_config() -> WindowConfig {
         WindowConfig {
@@ -152,6 +178,7 @@ mod tests {
             font: FontConfig {
                 size: 15,
                 use_system: false,
+                ..FontConfig::default()
             },
             use_system_font: None,
             ..WindowConfig::default()
@@ -195,6 +222,7 @@ mod tests {
             font: FontConfig {
                 size: 16,
                 use_system: true,
+                ..FontConfig::default()
             },
             use_system_font: None,
             ..WindowConfig::default()
@@ -209,6 +237,62 @@ mod tests {
                 (metrics.cell_width(), metrics.cell_height())
             );
             assert_eq!(glyphs.glyph_metrics().cell_width, metrics.cell_width());
+        }
+    }
+
+    #[test]
+    fn explicit_path_and_family_select_fonts_and_invalid_path_falls_back() {
+        let Some(system) = WindowGlyphs::system(16.0) else {
+            return;
+        };
+        let system_path = system.primary_path().to_path_buf();
+        let mut config = WindowConfig {
+            cell_width: 8,
+            cell_height: 16,
+            padding: 1,
+            font: FontConfig {
+                size: 16,
+                use_system: true,
+                path: Some(system_path.to_string_lossy().into_owned()),
+                family: Some("definitely-no-such-family".to_owned()),
+            },
+            use_system_font: None,
+            ..WindowConfig::default()
+        };
+        let (metrics, glyphs) = metrics_and_glyphs(&config, 1.0, 0);
+        let glyphs = glyphs.expect("explicit path should load");
+        assert_eq!(glyphs.primary_path(), system_path.as_path());
+        assert_eq!(
+            (metrics.cell_width(), metrics.cell_height()),
+            glyphs.cell_metrics()
+        );
+        assert_eq!(metrics.padding(), 1);
+
+        let stem = system_path
+            .file_stem()
+            .and_then(|value| value.to_str())
+            .unwrap_or_default()
+            .to_owned();
+        config.font.path = None;
+        config.font.family = Some(stem);
+        let (metrics, glyphs) = metrics_and_glyphs(&config, 1.0, 0);
+        let glyphs = glyphs.expect("family should match the discovered font");
+        assert!(glyphs.primary_path().is_file());
+        assert_eq!(
+            (metrics.cell_width(), metrics.cell_height()),
+            glyphs.cell_metrics()
+        );
+
+        config.font.path = Some("/definitely/not/a/real/font.ttf".to_owned());
+        config.font.family = Some("definitely-no-such-family".to_owned());
+        let (metrics, glyphs) = metrics_and_glyphs(&config, 1.0, 0);
+        if let Some(glyphs) = glyphs {
+            assert_eq!(
+                (metrics.cell_width(), metrics.cell_height()),
+                glyphs.cell_metrics()
+            );
+        } else {
+            assert_eq!((metrics.cell_width(), metrics.cell_height()), (8, 16));
         }
     }
 

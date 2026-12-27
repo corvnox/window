@@ -57,12 +57,16 @@ the developer host; CI keeps headless unit tests.
 
 ## Tests
 
-- 115 unit tests cover input (`keys`, `keymap`, `shortcuts`, `mouse`), panes
-  (`layout`, `splits`, `focus`, `zoom`), `config` (skins, module overrides,
-  presets, titlebar, opacity), `ui` (`chrome` with module layout, `menu`,
-  skin `titlebar`, `tabs`, `text`, `selection`, `screen_source`, `highlight`,
-  `theme`, `overlay`, `palette`, `settings` with skin/module rows, modern
-  `canvas`/system-UI text, menu headings/dropdowns,
+- 134 unit tests cover input (`keys`, `keymap`, `shortcuts`, `mouse`), panes
+  (`layout`, `splits`, `focus`, `zoom`), `config` (built-in/custom skin ids,
+  custom skin TOML DTO defaults/validation/style parsing, bounded sorted
+  directory loader with warnings/symlink/oversize/cap skips, registry duplicate
+  policy and kitty fallback, module overrides, presets, titlebar, font
+  family/path, opacity), `ui` (`chrome/{geometry,tests}` with registry-resolved
+  custom geometry, `menu` skin headings/canonical custom entries, skin
+  `titlebar` definitions, `tabs`, `text`, `selection`, `screen_source`,
+  `highlight`, `theme`, `overlay`, `palette`, `settings` with registry skin
+  cycling/module rows, modern `canvas`/system-UI text, dropdowns,
   `accessibility`), app state (selection routing/copy text, paint ids,
   parallel-render predicate, overlay input, config application, kernel
   graphics events through store into rendered pixels, accessibility snapshot),
@@ -72,4 +76,5 @@ the developer host; CI keeps headless unit tests.
   output: `WINDOW_SMOKE_OK frames=2`. Verified with all four skins and with
   menu bar, status bar, sidebar and custom titlebar attached.
 - Local `fonts`, `render`, `graphics`, `skins`, `session` and `platform` crates
-  are separate dependencies with their own suites.
+  are separate dependencies with their own suites. Custom skin DTO/loader tests
+  use temporary directories and never mutate the user's config environment.

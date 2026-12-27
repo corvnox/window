@@ -10,19 +10,27 @@
 //! Top-level window keys: `cell_width`, `cell_height`, `padding`,
 //! `initial_cols`, `initial_rows`, `title`, `scrollback_lines`,
 //! `titlebar_mode`, `opacity`, the deprecated `use_system_font` alias, and the
-//! `[font]`, `[ui]` (including `skin` and `[ui.modules]`) and `[theme]` tables.
+//! `[font]` (`size`, `use_system`, `family`, `path`), `[ui]` (including `skin`
+//! and `[ui.modules]`) and `[theme]` tables. User-defined declarative skins
+//! are loaded as top-level `*.toml` files from `$XDG_CONFIG_HOME/corvnox/skins`
+//! or `$HOME/.config/corvnox/skins` (see [`skin`]).
 
 use std::fmt;
 use std::path::{Path, PathBuf};
 
 pub mod reload;
+pub mod skin;
 mod theme;
 mod ui;
 
 use serde::{Deserialize, Serialize};
 
-pub use corvnox_skins::{ModuleId, ModuleSet, SkinId};
+pub use corvnox_skins::{ModuleId, ModuleSet, SkinDefinition, SkinId, SkinRegistry};
 pub use reload::{ConfigReloader, ConfigWatcher, ReloadEvent, ReloadResult};
+pub use skin::{
+    DEFAULT_SKIN_NAME, build_registry, cycle_skin_name, default_skins_dir, is_valid_skin_name,
+    load_default_registry, load_registry_from_dir, parse_skin, resolve_skin,
+};
 pub use theme::{ThemeConfig, ThemePreset};
 pub use ui::{FontConfig, ModuleConfig, TitlebarMode, UiConfig};
 
@@ -186,6 +194,19 @@ impl WindowConfig {
         {
             return Err(ConfigError::new("title must be 1..=256 printable chars"));
         }
+        if !skin::is_valid_skin_name(&self.ui.skin) {
+            return Err(ConfigError::new(format!(
+                "ui.skin must be 1..={} lowercase ascii [a-z0-9_-] id, got {:?}",
+                corvnox_skins::MAX_SKIN_NAME_LEN,
+                self.ui.skin
+            )));
+        }
+        if let Some(family) = &self.font.family {
+            validate_font_text("font.family", family, 128)?;
+        }
+        if let Some(path) = &self.font.path {
+            validate_font_text("font.path", path, 512)?;
+        }
         for (name, color) in [
             ("theme.background", &self.theme.background),
             ("theme.foreground", &self.theme.foreground),
@@ -205,6 +226,18 @@ impl WindowConfig {
         }
         Ok(())
     }
+}
+
+fn validate_font_text(name: &str, value: &str, max_chars: usize) -> Result<(), ConfigError> {
+    if value.trim().is_empty()
+        || value.chars().count() > max_chars
+        || value.chars().any(char::is_control)
+    {
+        return Err(ConfigError::new(format!(
+            "{name} must be 1..={max_chars} printable chars"
+        )));
+    }
+    Ok(())
 }
 
 /// Parses `#rrggbb` into RGB channels.
@@ -266,6 +299,8 @@ mod tests {
         assert_eq!(cfg.theme.selection_bg, "#264f78");
         assert_eq!(cfg.theme.selection_fg, "#ffffff");
         assert_eq!(cfg.font.size, 16);
+        assert_eq!(cfg.font.family, None);
+        assert_eq!(cfg.font.path, None);
         assert!(cfg.system_font_enabled());
         assert_eq!(cfg.titlebar_mode, TitlebarMode::Native);
         assert!((cfg.opacity - 1.0).abs() < f32::EPSILON);
@@ -318,6 +353,13 @@ mod tests {
         assert!(WindowConfig::parse("[font]\nsize = 2").is_err());
         assert!(WindowConfig::parse("[font]\nsize = 999").is_err());
         assert!(WindowConfig::parse("[font]\nnope = 1").is_err());
+        assert!(WindowConfig::parse("[font]\nfamily = \"\"").is_err());
+        assert!(WindowConfig::parse("[font]\nfamily = \"   \"").is_err());
+        assert!(WindowConfig::parse("[font]\nfamily = \"bad\\nname\"").is_err());
+        assert!(WindowConfig::parse(&format!("[font]\nfamily = \"{}\"", "x".repeat(129))).is_err());
+        assert!(WindowConfig::parse("[font]\npath = \"\"").is_err());
+        assert!(WindowConfig::parse("[font]\npath = \"/tmp/bad\\u{7}\"").is_err());
+        assert!(WindowConfig::parse(&format!("[font]\npath = \"{}\"", "/".repeat(513))).is_err());
         assert!(WindowConfig::parse("titlebar_mode = \"floating\"").is_err());
         assert!(WindowConfig::parse("opacity = 0.1").is_err());
         assert!(WindowConfig::parse("opacity = 1.5").is_err());
@@ -407,6 +449,28 @@ mod tests {
     }
 
     #[test]
+    fn font_family_and_path_parse_and_validate() {
+        let cfg = WindowConfig::parse(
+            "[font]\nfamily = \"JetBrains Mono\"\npath = \"/usr/share/fonts/TTF/DejaVuSansMono.ttf\"\n",
+        )
+        .expect("valid font selection");
+        assert_eq!(cfg.font.family.as_deref(), Some("JetBrains Mono"));
+        assert_eq!(
+            cfg.font.path.as_deref(),
+            Some("/usr/share/fonts/TTF/DejaVuSansMono.ttf")
+        );
+        let serialized = toml::to_string(&cfg).expect("serialize");
+        let roundtrip = WindowConfig::parse(&serialized).expect("roundtrip");
+        assert_eq!(roundtrip.font, cfg.font);
+        let defaults = WindowConfig::parse("[font]\nfamily = \"\"\n");
+        assert!(defaults.is_err());
+        let max_family = "f".repeat(128);
+        assert!(WindowConfig::parse(&format!("[font]\nfamily = \"{max_family}\"\n")).is_ok());
+        let max_path = format!("/{}", "p".repeat(511));
+        assert!(WindowConfig::parse(&format!("[font]\npath = \"{max_path}\"\n")).is_ok());
+    }
+
+    #[test]
     fn titlebar_modes_and_opacity_parse_and_cycle() {
         for mode in TitlebarMode::ALL {
             let cfg = WindowConfig::parse(&format!("titlebar_mode = \"{mode}\"\n"))
@@ -432,7 +496,7 @@ mod tests {
             "[ui]\nskin = \"iterm2\"\n[ui.modules]\nmenu_bar = false\nsidebar = true\n",
         )
         .expect("skin config");
-        assert_eq!(cfg.ui.skin, SkinId::Iterm2);
+        assert_eq!(cfg.ui.skin, "iterm2");
         let modules = cfg.ui.resolved_modules();
         assert!(!modules.contains(ModuleId::MenuBar));
         assert!(modules.contains(ModuleId::StatusBar));
@@ -446,17 +510,31 @@ mod tests {
         assert!(!default_iterm.ui.module_enabled(ModuleId::Sidebar));
 
         let kitty = WindowConfig::default();
-        assert_eq!(kitty.ui.skin, SkinId::Kitty);
+        assert_eq!(kitty.ui.skin, "kitty");
         assert!(kitty.ui.module_enabled(ModuleId::TabBar));
         assert!(!kitty.ui.module_enabled(ModuleId::MenuBar));
 
-        assert!(WindowConfig::parse("[ui]\nskin = \"neon\"\n").is_err());
+        // Custom names are syntactically accepted in config; unknown names
+        // resolve to kitty at runtime, so resolved_modules keeps kitty defaults.
+        let custom = WindowConfig::parse("[ui]\nskin = \"neon\"\n").expect("custom name accepted");
+        assert_eq!(custom.ui.skin, "neon");
+        assert!(custom.ui.module_enabled(ModuleId::TabBar));
+        assert!(!custom.ui.module_enabled(ModuleId::MenuBar));
         assert!(WindowConfig::parse("[ui.modules]\nnope = true\n").is_err());
+        for invalid in ["", "Kitty", "bad name", "-bad", "bad-", "bad/name", "bad!"] {
+            let text = format!("[ui]\nskin = \"{invalid}\"\n");
+            assert!(WindowConfig::parse(&text).is_err(), "{invalid:?}");
+        }
+        let too_long = "x".repeat(65);
+        assert!(WindowConfig::parse(&format!("[ui]\nskin = \"{too_long}\"\n")).is_err());
         for skin in SkinId::ALL {
             let text = format!("[ui]\nskin = \"{}\"\n", skin.as_str());
             let parsed = WindowConfig::parse(&text).expect("all skins parse");
-            assert_eq!(parsed.ui.skin, skin);
+            assert_eq!(parsed.ui.skin, skin.as_str());
         }
+        let serialized = toml::to_string(&kitty).expect("serialize");
+        let roundtrip = WindowConfig::parse(&serialized).expect("roundtrip");
+        assert_eq!(roundtrip.ui.skin, "kitty");
     }
 
     #[test]

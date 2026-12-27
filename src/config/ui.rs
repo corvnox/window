@@ -3,7 +3,7 @@
 //! Logical-pixel chrome, skin, module, font and titlebar schema pieces.
 
 use corvnox_skins::{ModuleId, ModuleSet, SkinId, default_modules};
-use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use serde::{Deserialize, Serialize};
 
 /// Per-module explicit overrides (`[ui.modules]`).
 ///
@@ -44,13 +44,10 @@ pub struct UiConfig {
     pub focus_border: u32,
     /// Maximum tab slot width in logical pixels.
     pub tab_width: u32,
-    /// Interchangeable UI skin (`macos-terminal`, `iterm2`, `kitty`,
-    /// `powershell`).
-    #[serde(
-        deserialize_with = "deserialize_skin",
-        serialize_with = "serialize_skin"
-    )]
-    pub skin: SkinId,
+    /// Interchangeable UI skin id: a built-in name (`macos-terminal`,
+    /// `iterm2`, `kitty`, `powershell`) or a custom `[a-z0-9_-]` name loaded
+    /// from the user skins directory.
+    pub skin: String,
     /// Attachable/detachable module overrides.
     pub modules: ModuleConfig,
 }
@@ -63,18 +60,29 @@ impl Default for UiConfig {
             pane_border: 1,
             focus_border: 2,
             tab_width: 180,
-            skin: SkinId::default(),
+            skin: String::from("kitty"),
             modules: ModuleConfig::default(),
         }
     }
 }
 
 impl UiConfig {
-    /// Resolves the attached modules: skin defaults overridden by explicit
-    /// configuration entries.
+    /// Resolves the attached modules: built-in/default skin defaults overridden
+    /// by explicit configuration entries.
+    ///
+    /// Custom or unknown names fall back to kitty's defaults here; the app
+    /// layer resolves custom skins through [`crate::config::SkinRegistry`] and
+    /// applies the same overrides with [`Self::resolved_modules_with_defaults`].
     #[must_use]
     pub fn resolved_modules(&self) -> ModuleSet {
-        let mut set = default_modules(self.skin);
+        let skin = self.skin.parse::<SkinId>().unwrap_or_default();
+        self.resolved_modules_with_defaults(default_modules(skin))
+    }
+
+    /// Applies explicit `[ui.modules]` overrides on top of `defaults`.
+    #[must_use]
+    pub fn resolved_modules_with_defaults(&self, defaults: ModuleSet) -> ModuleSet {
+        let mut set = defaults;
         for (id, value) in self.module_overrides() {
             if let Some(enabled) = value {
                 if enabled {
@@ -122,23 +130,8 @@ impl UiConfig {
     }
 }
 
-fn deserialize_skin<'de, D>(deserializer: D) -> Result<SkinId, D::Error>
-where
-    D: Deserializer<'de>,
-{
-    let value = String::deserialize(deserializer)?;
-    value.parse::<SkinId>().map_err(serde::de::Error::custom)
-}
-
-fn serialize_skin<S>(skin: &SkinId, serializer: S) -> Result<S::Ok, S::Error>
-where
-    S: Serializer,
-{
-    serializer.serialize_str(skin.as_str())
-}
-
 /// System font and fallback terminal font options (`[font]`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct FontConfig {
     /// Font size in logical pixels used for system font rasterization and
@@ -148,6 +141,15 @@ pub struct FontConfig {
     /// built-in bitmap font. The deprecated top-level `use_system_font` key
     /// overrides this value when present.
     pub use_system: bool,
+    /// Optional font family preference matched case-insensitively against
+    /// system filenames and family names; falls back to system discovery when
+    /// unset, unmatched, or unloadable.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub family: Option<String>,
+    /// Optional explicit TTF/OTF/TTC font file path; takes precedence over
+    /// `family` and falls back to system discovery when unloadable.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
 }
 
 impl Default for FontConfig {
@@ -155,6 +157,8 @@ impl Default for FontConfig {
         Self {
             size: 16,
             use_system: true,
+            family: None,
+            path: None,
         }
     }
 }

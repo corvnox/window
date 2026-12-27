@@ -110,8 +110,14 @@ impl ApplicationHandler for Application {
             }
         };
         let scale = window.scale_factor();
+        let skins = state::load_skins();
         let (metrics, _) = state::metrics_and_glyphs(&self.config, scale, 0);
-        let chrome = ChromeGeometry::from_config(&self.config.ui, self.config.titlebar_mode, scale);
+        let chrome = ChromeGeometry::from_config_with_registry(
+            &self.config.ui,
+            self.config.titlebar_mode,
+            scale,
+            &skins,
+        );
         let size = window.inner_size();
         let content = chrome.content_rect(size.width, size.height);
         let inset = chrome.pane_gap.saturating_add(chrome.pane_border);
@@ -148,13 +154,14 @@ impl ApplicationHandler for Application {
                     return;
                 }
             };
-        let state = match AppState::new(
+        let state = match AppState::new_with_registry(
             window,
             session,
             gpu,
             self.config.clone(),
             scale,
             self.options.smoke,
+            skins,
         ) {
             Ok(state) => state,
             Err(error) => {

@@ -57,18 +57,25 @@ de desarrollo; CI mantiene tests unitarios headless.
 
 ## Pruebas
 
-- 115 tests unitarios cubren input (`keys`, `keymap`, `shortcuts`, `mouse`),
-  panes (`layout`, `splits`, `focus`, `zoom`), `config` (skins, overrides de
-  módulos, presets, titlebar, opacidad), `ui` (`chrome` con layout de módulos,
-  `menu`, `titlebar` por skin, `tabs`, `text`, `selection`, `screen_source`,
-  `highlight`, `theme`, `overlay`, `palette`, `settings` con skin/módulos,
-  `accessibility`), estado de app (selección/copia, ids de pintura, render
-  paralelo, overlays, aplicación de config, eventos de gráficos del kernel →
-  store → píxeles renderizados, snapshot de accesibilidad), helpers GPU y
-  portapapeles.
+- 134 tests unitarios cubren input (`keys`, `keymap`, `shortcuts`, `mouse`),
+  panes (`layout`, `splits`, `focus`, `zoom`), `config` (ids de skins
+  incorporadas/propias, DTO TOML de skin propia con defaults/validación/
+  estilos, cargador de directorio acotado y ordenado con avisos/symlink/
+  tamaño/cupo, política de duplicados y fallback kitty, overrides de módulos,
+  presets, titlebar, fuente family/path, opacidad), `ui`
+  (`chrome/{geometry,tests}` con geometría propia resuelta por registro,
+  `menu` encabezados/entradas canónicas propias, `titlebar` por definición,
+  `tabs`, `text`, `selection`, `screen_source`, `highlight`, `theme`,
+  `overlay`, `palette`, `settings` con ciclado de skins del registro/módulos,
+  `canvas`/texto del sistema, desplegables, `accessibility`), estado de app
+  (selección/copia, ids de pintura, render paralelo, overlays, aplicación de
+  config, eventos de gráficos del kernel → store → píxeles renderizados,
+  snapshot de accesibilidad), helpers GPU y portapapeles.
 - `--smoke` ejercita ventana, adapter/device/surface wgpu, PTY con shell,
   renderer software con tema y presentación multi-view; salida esperada:
   `WINDOW_SMOKE_OK frames=2`. Verificado con las cuatro skins y con menú,
   estado, sidebar y titlebar custom acoplados.
 - Los crates locales `fonts`, `render`, `graphics`, `skins`, `session` y
-  `platform` son dependencias separadas con sus propias suites.
+  `platform` son dependencias separadas con sus propias suites. Las pruebas del
+  DTO/cargador de skins propias usan directorios temporales y no modifican el
+  entorno de config del usuario.

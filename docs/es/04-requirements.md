@@ -20,14 +20,24 @@ Actuales (implementados en Linux):
   tema, portapapeles copiar/pegar (límite 1 MiB), zoom, fullscreen y atajos.
 - FR-W5 Config TOML en `$XDG_CONFIG_HOME/corvnox/window.conf` o
   `$HOME/.config/corvnox/window.conf`; defaults si falta; rangos/colores/enums/
-  claves/skins validados; presets y overrides de tema; `[ui] skin` y
-  `[ui.modules]`; recarga conserva la última config válida.
+  claves y sintaxis de skin-id (`[a-z0-9_-]`, 1..=64, extremos alfanuméricos)
+  validados; `[ui] skin` string acepta incorporadas o ids propios; presets y
+  overrides de tema; `[ui.modules]`; `[font] family` y `path` validados
+  imprimibles/acotados; recarga conserva la última config válida.
 - FR-W6 Skins intercambiables: `macos-terminal`, `iterm2`, `kitty`,
-  `powershell` con altura/lado/estilo de controles, estilo de tabs, acento,
-  entradas de menú y módulos por defecto; cambio desde settings, paleta, menú
-  o `Ctrl+Alt+]`/`[`. El chrome usa un canvas RGBA antialias con superficies
-  redondeadas, sombras suaves, iconos vectoriales y fuente sans del sistema;
-  la barra de menú muestra encabezados por skin con desplegables clicables.
+  `powershell` siguen siendo la base con altura/lado/estilo de controles,
+  estilo de tabs, acento, entradas de menú y módulos por defecto propios. Las
+  skins propias declarativas se cargan de `$XDG_CONFIG_HOME/corvnox/skins` (o
+  `$HOME/.config/corvnox/skins`): solo `*.toml` regulares de nivel superior,
+  ordenados, máximo 64 archivos de 64 KiB, DTO con defaults kitty y
+  `deny_unknown_fields`, estilos vía `FromStr` de `corvnox_skins`,
+  `SkinDefinition::validate`; las incorporadas se registran primero, duplicados
+  rechazados, inválidos/duplicados omitidos con avisos. Settings, paleta, menú
+  o `Ctrl+Alt+]`/`[` recorren el orden del registro (incorporadas y propias);
+  nombres desconocidos avisan y caen a `kitty`. El chrome usa un canvas RGBA
+  antialias con superficies redondeadas, sombras, iconos vectoriales y fuente
+  sans del sistema; el menú empareja encabezados con grupos incorporados y
+  resuelve entradas por el registro.
 - FR-W7 Módulos acoplables/desacoplables: titlebar, tabs, menú accionable,
   barra de estado y sidebar; alternables desde settings, paleta, menú o
   `Ctrl+Alt+H/T/M/S/B`; el layout reserva solo los módulos acoplados.
@@ -38,8 +48,10 @@ Actuales (implementados en Linux):
   consulta Kitty vuelven al PTY; sin crates externos ni red.
 - FR-W9 CLI help/version/smoke; `--smoke` verifica ventana + GPU + PTY +
   renderer; Linux implementado; macOS/Windows esqueletos.
-- FR-W10 UX: paleta, settings (skins y módulos), temas, opacidad best-effort,
-  motor de fuentes con fallback bitmap, modelo de accesibilidad.
+- FR-W10 UX: paleta, settings (ciclado de skins del registro y módulos),
+  temas, opacidad best-effort, motor de fuentes que elige `path` explícito,
+  luego `family`, luego descubrimiento con fallback bitmap, y modelo de
+  accesibilidad con geometría de chrome clonada.
 
 ## Requisitos no funcionales
 
@@ -62,9 +74,15 @@ Actuales (implementados en Linux):
   entradas malformadas no entran en pánico.
 - Portapapeles solo por acción explícita; copiar lee selección o pantalla;
   pegar limitado a 1 MiB.
-- La config valida rangos/claves/colores/enums/skins; al arrancar inválida
-  falla; la recarga conserva la última buena y reporta el primer error por
-  mensaje. Settings aplica en memoria; escribir a `window.conf` pendiente.
+- La config valida rangos/claves/colores/enums/sintaxis de skin-id; al
+  arrancar inválida falla; la recarga conserva la última buena y reporta el
+  primer error por mensaje. Las skins propias son entrada hostil: escaneo
+  acotado (64 archivos, 64 KiB, regulares de nivel superior, sin recursión/
+  symlinks), `deny_unknown_fields`, defaults kitty, análisis de estilos y
+  `SkinDefinition::validate` rechazan controles/texto excesivo/geometría
+  inválida; los avisos de omisión nunca entran en pánico; nombres
+  desconocidos en runtime caen a `kitty` con aviso. Settings aplica en memoria;
+  escribir a `window.conf` pendiente.
 - Transparencia/decoraciones dependen del compositor y son best-effort;
   fallback opaco seguro. Render paralelo limitado a >1 pane dirty sin glifos
   del sistema. Accesibilidad expone modelo puro; adaptador AT-SPI pendiente.
@@ -72,11 +90,9 @@ Actuales (implementados en Linux):
 
 ## Cobertura y brechas
 
-- Pruebas: 115 tests unitarios en input, panes, config (skins/módulos), chrome,
-  menú, titlebar por skin, selección, overlays/paleta/settings, accesibilidad,
-  estado de app, pipeline de gráficos kernel→store→render, helpers GPU y
-  portapapeles. `--smoke` reporta `WINDOW_SMOKE_OK frames=2`, verificado con las
-  cuatro skins y módulos menú/estado/sidebar.
+- Pruebas: 134 tests unitarios en input, panes, config (DTO/cargador/validación/fallback de skins propias, skins/módulos, fuentes), chrome/menú/titlebar,
+  selección, overlays/paleta/settings con ciclado de skins, accesibilidad, estado de app, pipeline de gráficos, GPU y portapapeles.
+  `--smoke` reporta `WINDOW_SMOKE_OK frames=2` con las cuatro incorporadas y módulos menú/estado/sidebar.
 - Pendiente: adaptador AT-SPI real, persistir settings a `window.conf`,
   fallback software ante device loss, bench de arranque, animación de imágenes,
   flujo de consentimiento para archivos locales, backends reales macOS/Windows

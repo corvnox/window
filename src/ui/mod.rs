@@ -9,6 +9,7 @@ pub mod settings;
 
 mod canvas;
 mod chrome;
+mod font;
 mod highlight;
 mod menu;
 mod screen_source;
@@ -18,8 +19,9 @@ mod text;
 mod theme;
 mod titlebar;
 
-pub use canvas::{Canvas, Color, UiFont};
+pub use canvas::{Canvas, Color};
 pub use chrome::{ChromeGeometry, TITLEBAR_HEIGHT};
+pub use font::UiFont;
 pub use highlight::{SelectionColors, paint_selection};
 pub use menu::{
     DropdownItemLayout, DropdownLayout, HeadingLayout, MenuGroup, MenuItemRect, dropdown_layout,

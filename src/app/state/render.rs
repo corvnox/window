@@ -15,6 +15,7 @@ use crate::ui::{Selection, SelectionColors, paint_selection};
 
 use super::graphics::image_layers;
 use super::ids::*;
+use super::pane_frame::pane_frame;
 use super::{AppState, Tab};
 
 pub(super) struct PaneItem {
@@ -77,16 +78,17 @@ impl AppState {
                 let Some(surface) = surfaces.get(&pane.id) else {
                     continue;
                 };
+                let frame = pane_frame(pane.inner, surface.width(), surface.height());
                 views.push(FrameView {
                     id: pane_surface_view_id(pane.id),
                     pixels: surface.pixels(),
                     rgba: None,
                     width: surface.width(),
                     height: surface.height(),
-                    x: pane.inner.x,
-                    y: pane.inner.y,
-                    w: pane.inner.width,
-                    h: pane.inner.height,
+                    x: frame.x,
+                    y: frame.y,
+                    w: frame.width,
+                    h: frame.height,
                     dirty: rendered.contains(&pane.id),
                 });
             }

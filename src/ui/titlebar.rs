@@ -2,7 +2,9 @@
 
 //! Hit-testing geometry for the client-side titlebar strip, driven by skins.
 
-use corvnox_skins::{SkinId, button_rects, profile, titlebar_drag_rect, titlebar_title_rect};
+use corvnox_skins::{
+    SkinDefinition, SkinId, button_rects, titlebar_drag_rect, titlebar_title_rect,
+};
 
 use crate::panes::Rect;
 
@@ -109,8 +111,8 @@ impl TitlebarGeometry {
         })
     }
 
-    /// Builds geometry matching `skin` at `y` offset (menu bar above) and DPI
-    /// `scale`, with controls placed on the skin's configured side.
+    /// Builds geometry for a built-in skin at `y` offset (menu bar above) and
+    /// DPI `scale`, with controls placed on the skin's configured side.
     #[must_use]
     pub fn from_skin(
         window_width: u32,
@@ -119,10 +121,32 @@ impl TitlebarGeometry {
         skin: SkinId,
         scale: f64,
     ) -> Option<Self> {
+        Self::from_definition(
+            window_width,
+            titlebar_height,
+            y,
+            &SkinDefinition::from(skin),
+            scale,
+        )
+    }
+
+    /// Builds geometry for a built-in or custom [`SkinDefinition`] at `y`
+    /// offset (menu bar above) and DPI `scale`.
+    ///
+    /// Uses the definition's titlebar controls and shared `corvnox_skins`
+    /// button/region layout helpers.
+    #[must_use]
+    pub fn from_definition(
+        window_width: u32,
+        titlebar_height: u32,
+        y: u32,
+        definition: &SkinDefinition,
+        scale: f64,
+    ) -> Option<Self> {
         if window_width == 0 || titlebar_height == 0 {
             return None;
         }
-        let controls = profile(skin).titlebar.controls;
+        let controls = definition.titlebar.controls;
         let mut buttons = [(TitlebarButton::Minimize, Rect::new(0, y, 0, 0)); 3];
         for (slot, (button, rect)) in
             buttons
@@ -281,5 +305,18 @@ mod tests {
         let kitty =
             TitlebarGeometry::from_skin(800, 32, 0, SkinId::Kitty, 1.0).expect("kitty geometry");
         assert!(kitty.button_rect(TitlebarButton::Close).x > 700);
+    }
+
+    #[test]
+    fn custom_definition_geometry_uses_its_controls() {
+        let mut definition = SkinDefinition::from(SkinId::Kitty);
+        definition.name = String::from("aurora");
+        definition.titlebar.height = 40;
+        definition.titlebar.controls.side = "left".parse().expect("left");
+        definition.titlebar.controls.style = "dots".parse().expect("dots");
+        let geometry =
+            TitlebarGeometry::from_definition(800, 40, 0, &definition, 1.0).expect("geometry");
+        assert!(geometry.button_rect(TitlebarButton::Close).x < 100);
+        assert_eq!(geometry.rect().height, 40);
     }
 }

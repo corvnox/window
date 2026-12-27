@@ -8,7 +8,9 @@ mod graphics;
 mod ids;
 mod input;
 mod paint;
+mod pane_frame;
 mod render;
+mod skin;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -22,7 +24,7 @@ use winit::dpi::PhysicalPosition;
 use winit::window::{Fullscreen, Window};
 
 use crate::clipboard::Clipboard;
-use crate::config::{ModuleId, WindowConfig};
+use crate::config::{ModuleId, SkinRegistry, WindowConfig};
 use crate::error::WindowError;
 use crate::fonts_bridge::WindowGlyphs;
 use crate::gpu::GpuPresenter;
@@ -35,6 +37,7 @@ use crate::ui::{
 
 pub(crate) use config::metrics_and_glyphs;
 pub(crate) use graphics::{handle_kernel_event, new_store};
+pub(crate) use skin::load_skins;
 
 struct Tab {
     layout: PaneLayout,
@@ -135,6 +138,7 @@ pub struct AppState {
     clipboard: Clipboard,
     cursor: PhysicalPosition<f64>,
     config: WindowConfig,
+    skins: SkinRegistry,
     overlays: OverlayState,
     titlebar_hover: Option<TitlebarButton>,
     last_titlebar_click: Option<(Instant, PhysicalPosition<f64>)>,
@@ -157,6 +161,8 @@ pub struct AppState {
 
 impl AppState {
     /// Creates state from the initial tab, window, GPU presenter and config.
+    ///
+    /// Loads built-in plus user custom skins from the default skins directory.
     pub fn new(
         window: Arc<Window>,
         session: SessionBridge,
@@ -165,13 +171,27 @@ impl AppState {
         scale: f64,
         smoke: bool,
     ) -> Result<Self, WindowError> {
+        let skins = skin::load_skins();
+        Self::new_with_registry(window, session, gpu, config, scale, smoke, skins)
+    }
+
+    /// Creates state with a preloaded skin registry (built-ins plus customs).
+    pub fn new_with_registry(
+        window: Arc<Window>,
+        session: SessionBridge,
+        gpu: GpuPresenter,
+        config: WindowConfig,
+        scale: f64,
+        smoke: bool,
+        skins: SkinRegistry,
+    ) -> Result<Self, WindowError> {
         let scale = if scale.is_finite() && scale > 0.0 {
             scale
         } else {
             1.0
         };
         let (metrics, glyphs) = metrics_and_glyphs(&config, scale, 0);
-        let chrome = ChromeGeometry::from_config(&config.ui, config.titlebar_mode, scale);
+        let chrome = skin::chrome_geometry(&config, scale, &skins);
         let ui_theme = UiTheme::from_config(&config.theme);
         let scrollback_lines = config.scrollback_lines;
         let state = Self {
@@ -191,6 +211,7 @@ impl AppState {
             clipboard: Clipboard::new(),
             cursor: PhysicalPosition::new(0.0, 0.0),
             config,
+            skins,
             overlays: OverlayState::new(),
             titlebar_hover: None,
             last_titlebar_click: None,
@@ -240,10 +261,10 @@ impl AppState {
     fn resize_all(&mut self, width: u32, height: u32) -> Result<(), WindowError> {
         self.gpu.resize(width, height);
         let metrics = self.metrics;
-        let chrome = self.chrome;
+        let chrome = self.chrome.clone();
         let content = chrome.content_rect(width, height);
         for tab in &mut self.tabs {
-            resize_tab(tab, metrics, chrome, content.width, content.height)?;
+            resize_tab(tab, metrics, &chrome, content.width, content.height)?;
         }
         self.dirty = true;
         Ok(())
@@ -421,19 +442,13 @@ impl AppState {
                 self.dirty = true;
             }
             Action::OpenSettings => {
-                self.overlays.toggle_settings(&self.config);
+                let skins = self.skin_names();
+                self.overlays
+                    .toggle_settings_with_skins(&self.config, &skins);
                 self.dirty = true;
             }
-            Action::NextSkin => {
-                let mut config = self.config.clone();
-                config.ui.skin = config.ui.skin.next();
-                self.apply_config(config)?;
-            }
-            Action::PreviousSkin => {
-                let mut config = self.config.clone();
-                config.ui.skin = config.ui.skin.previous();
-                self.apply_config(config)?;
-            }
+            Action::NextSkin => self.cycle_skin(true)?,
+            Action::PreviousSkin => self.cycle_skin(false)?,
             Action::ToggleTitlebar => self.toggle_module(ModuleId::Titlebar)?,
             Action::ToggleTabBar => self.toggle_module(ModuleId::TabBar)?,
             Action::ToggleMenuBar => self.toggle_module(ModuleId::MenuBar)?,
@@ -476,7 +491,7 @@ impl AppState {
     fn split(&mut self, axis: Axis) -> Result<(), WindowError> {
         let size = self.window.inner_size();
         let metrics = self.metrics;
-        let chrome = self.chrome;
+        let chrome = self.chrome.clone();
         let scrollback_lines = self.scrollback_lines;
         let content = chrome.content_rect(size.width, size.height);
         let tab = self.active_tab_mut();
@@ -516,7 +531,7 @@ impl AppState {
     fn close_pane(&mut self) -> Result<(), WindowError> {
         let size = self.window.inner_size();
         let metrics = self.metrics;
-        let chrome = self.chrome;
+        let chrome = self.chrome.clone();
         let content = chrome.content_rect(size.width, size.height);
         let tab = self.active_tab_mut();
         let active = tab.layout.active();
@@ -691,7 +706,7 @@ fn grid_for(metrics: CellMetrics, width: u32, height: u32) -> (u16, u16) {
 fn resize_tab(
     tab: &mut Tab,
     metrics: CellMetrics,
-    chrome: ChromeGeometry,
+    chrome: &ChromeGeometry,
     width: u32,
     height: u32,
 ) -> Result<(), WindowError> {

@@ -54,11 +54,11 @@ impl AppState {
     /// Titlebar hit geometry for the current window size, when drawn.
     fn titlebar_geometry(&self) -> Option<TitlebarGeometry> {
         let width = self.window.inner_size().width;
-        TitlebarGeometry::from_skin(
+        TitlebarGeometry::from_definition(
             width,
             self.chrome.titlebar_height,
             self.chrome.menu_bar_height,
-            self.chrome.skin,
+            &self.chrome.skin,
             self.scale,
         )
     }
@@ -113,12 +113,13 @@ impl AppState {
             return Ok(false);
         }
         let scale = self.scale as f32;
-        let groups = menu_groups(self.chrome.skin);
+        let skin = self.chrome.skin.clone();
+        let groups = menu_groups(&skin);
         let headings = heading_layout(&mut self.ui_small, bar, &groups, scale);
         let cursor = self.cursor;
         if let Some(open_index) = self.menu_open {
             if let Some(group) = groups.get(open_index) {
-                let entries = entries_for_group(self.chrome.skin, group);
+                let entries = entries_for_group(&self.skins, &skin, group);
                 let anchor = headings
                     .iter()
                     .find(|heading| heading.index == open_index)

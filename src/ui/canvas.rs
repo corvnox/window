@@ -1,14 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Anti-aliased RGBA software canvas and system-font UI text for modern chrome.
+//! Anti-aliased RGBA software canvas for modern chrome.
 
-use fonts::FontEngine;
-
-use crate::ui::text::{render_text, text_height};
 use corvnox_types::Rgb8;
 
-const BLACK: Rgb8 = Rgb8::new(0, 0, 0);
-const WHITE: Rgb8 = Rgb8::new(255, 255, 255);
+use crate::ui::font::UiFont;
 
 /// Straight-alpha RGBA color.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -487,163 +483,6 @@ fn sd_round_box(px: f32, py: f32, cx: f32, cy: f32, hx: f32, hy: f32, r: f32) ->
     (ax * ax + ay * ay).sqrt() + qx.max(qy).min(0.0) - r
 }
 
-/// System proportional UI font with graceful bitmap fallback.
-pub struct UiFont {
-    engine: Option<FontEngine>,
-    px_size: f32,
-    fallback_scale: u32,
-    ascent: u32,
-    height: u32,
-}
-
-impl UiFont {
-    /// Loads the best system sans-serif UI font at `px_logical * scale`.
-    #[must_use]
-    pub fn system(px_logical: f32, scale: f64) -> Self {
-        let scale_ok = if scale.is_finite() && scale > 0.0 {
-            scale
-        } else {
-            1.0
-        };
-        let px = (f64::from(px_logical) * scale_ok).clamp(7.0, 72.0) as f32;
-        let engine = FontEngine::system_ui(px).ok();
-        let (ascent, height) = match &engine {
-            Some(font) => {
-                let metrics = font.metrics();
-                (
-                    metrics.ascent,
-                    metrics.ascent + metrics.descent + metrics.line_gap,
-                )
-            }
-            None => {
-                let fallback = (px / 8.0).round().clamp(1.0, 3.0) as u32;
-                (text_height(fallback), text_height(fallback))
-            }
-        };
-        Self {
-            engine,
-            px_size: px,
-            fallback_scale: (px / 8.0).round().clamp(1.0, 3.0) as u32,
-            ascent,
-            height: height.max(1),
-        }
-    }
-
-    /// Line height in pixels.
-    #[must_use]
-    pub const fn height(&self) -> u32 {
-        self.height
-    }
-
-    /// Baseline offset from the top of a line.
-    #[must_use]
-    pub const fn ascent(&self) -> u32 {
-        self.ascent
-    }
-
-    /// Returns the loaded pixel size.
-    #[must_use]
-    pub const fn px_size(&self) -> f32 {
-        self.px_size
-    }
-
-    /// Returns the primary font path when a system font is loaded.
-    #[must_use]
-    pub fn primary_path(&self) -> Option<&std::path::Path> {
-        self.engine.as_ref().map(|font| font.primary_path())
-    }
-
-    /// Measures the advance width of one line of `text`.
-    pub fn measure(&mut self, text: &str) -> u32 {
-        let Some(engine) = self.engine.as_mut() else {
-            return text.chars().take(256).count() as u32 * 6 * self.fallback_scale;
-        };
-        let mut pen = 0.0_f32;
-        for ch in text.chars().take(256) {
-            if ch == '\n' {
-                break;
-            }
-            if let Some(glyph) = engine.glyph(ch) {
-                pen += glyph.advance;
-            }
-        }
-        pen.round().max(0.0) as u32
-    }
-
-    /// Draws a line of text and returns its advance width.
-    pub fn draw(
-        &mut self,
-        canvas: &mut Canvas,
-        text: &str,
-        x: i32,
-        y_top: i32,
-        color: Color,
-        max_width: u32,
-    ) -> u32 {
-        if text.is_empty() || max_width == 0 || color.a == 0 {
-            return 0;
-        }
-        let Some(engine) = self.engine.as_mut() else {
-            return self.draw_fallback(canvas, text, x, y_top, color, max_width);
-        };
-        let metrics = engine.metrics();
-        let baseline = y_top + metrics.ascent as i32;
-        let max_x = x.saturating_add(max_width as i32);
-        let mut pen = x as f32;
-        for ch in text.chars().take(256) {
-            if ch == '\n' {
-                break;
-            }
-            let Some(glyph) = engine.glyph(ch) else {
-                continue;
-            };
-            let advance = glyph.advance.max(0.0);
-            let gx0 = pen.round() as i32 + glyph.left;
-            let gy0 = baseline + glyph.top;
-            for gy in 0..glyph.height {
-                for gx in 0..glyph.width {
-                    let idx = (gy * glyph.width + gx) as usize;
-                    let coverage = glyph.coverage.get(idx).copied().unwrap_or(0);
-                    if coverage == 0 {
-                        continue;
-                    }
-                    let px = gx0 + gx as i32;
-                    if px < x || px >= max_x {
-                        continue;
-                    }
-                    canvas.blend_coverage(px, gy0 + gy as i32, color, coverage);
-                }
-            }
-            pen += advance;
-            if pen >= max_x as f32 {
-                break;
-            }
-        }
-        (pen - x as f32).round().max(0.0) as u32
-    }
-
-    fn draw_fallback(
-        &mut self,
-        canvas: &mut Canvas,
-        text: &str,
-        x: i32,
-        y_top: i32,
-        color: Color,
-        max_width: u32,
-    ) -> u32 {
-        let image = render_text(text, WHITE, BLACK, self.fallback_scale);
-        for py in 0..image.height {
-            for px in 0..image.width {
-                let idx = (py * image.width + px) as usize;
-                if image.pixels.get(idx).copied() == Some(WHITE) && px < max_width {
-                    canvas.blend_pixel(x + px as i32, y_top + py as i32, color);
-                }
-            }
-        }
-        image.width.min(max_width)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -695,24 +534,5 @@ mod tests {
         stroke.rounded_rect_stroke(2.0, 2.0, 20.0, 20.0, 5.0, 1.0, Color::WHITE);
         assert_eq!(stroke.pixel(12, 12), Some(Color::TRANSPARENT));
         assert!(stroke.pixel(12, 2).expect("edge").a > 0);
-    }
-
-    #[test]
-    fn system_ui_font_measures_and_draws_text() {
-        let mut font = UiFont::system(13.0, 1.0);
-        assert!(font.height() >= 7);
-        let width = font.measure("Hello");
-        assert!(width > 0);
-        let mut canvas = Canvas::new(200, 30);
-        let drawn = canvas.text(&mut font, "Hello", 4, 4, Color::rgb(255, 255, 255), 180);
-        assert!(drawn > 0);
-        let ink = canvas
-            .rgba()
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .any(|pixel| pixel[3] > 0 && pixel[0] > 0);
-        assert!(ink);
-        let _ = font.primary_path();
     }
 }

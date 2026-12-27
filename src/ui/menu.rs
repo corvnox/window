@@ -2,7 +2,7 @@
 
 //! Pure layout for the actionable menu bar module.
 
-use corvnox_skins::{MenuCommand, MenuEntry, SkinId, menu_entries, profile};
+use corvnox_skins::{MenuCommand, MenuEntry, SkinDefinition, SkinId, SkinRegistry};
 
 use crate::panes::Rect;
 use crate::ui::{UiFont, text_height, text_width};
@@ -79,33 +79,56 @@ mod tests {
 
     #[test]
     fn groups_follow_skin_headings_and_resolve_entries() {
+        let registry = SkinRegistry::builtin();
         for skin in SkinId::ALL {
-            let groups = menu_groups(skin);
+            let definition = SkinDefinition::from(skin);
+            let groups = menu_groups(&definition);
             assert!(!groups.is_empty(), "{skin:?}");
             for group in &groups {
-                let entries = entries_for_group(skin, group);
+                let entries = entries_for_group(&registry, &definition, group);
                 assert!(!entries.is_empty(), "{} on {skin:?}", group.title);
                 assert_eq!(entries.len(), group.commands.len());
             }
         }
-        let mac = menu_groups(SkinId::MacOsTerminal);
+        let mac = menu_groups(&SkinDefinition::from(SkinId::MacOsTerminal));
         assert_eq!(mac[0].title, "File");
         assert!(mac.iter().any(|group| group.title == "Interface"));
+    }
+
+    #[test]
+    fn custom_skin_headings_skip_unknown_and_use_canonical_entries() {
+        let registry = SkinRegistry::builtin();
+        let mut definition = SkinDefinition::from(SkinId::Kitty);
+        definition.name = String::from("aurora");
+        definition.menu_labels = vec![
+            String::from("Unknown"),
+            String::from("Edit"),
+            String::from("Help"),
+        ];
+        let groups = menu_groups(&definition);
+        assert_eq!(
+            groups.iter().map(|group| group.title).collect::<Vec<_>>(),
+            ["Edit", "Help"]
+        );
+        let edit = entries_for_group(&registry, &definition, groups[0]);
+        assert!(edit.iter().any(|entry| entry.command == MenuCommand::Copy));
+        assert!(edit.iter().any(|entry| entry.command == MenuCommand::Paste));
     }
 
     #[test]
     fn modern_headings_and_dropdown_layout_fit_small_windows() {
         let mut font = UiFont::system(13.0, 1.0);
         let mut small = UiFont::system(11.0, 1.0);
-        let skin = SkinId::MacOsTerminal;
-        let groups = menu_groups(skin);
+        let registry = SkinRegistry::builtin();
+        let skin = SkinDefinition::from(SkinId::MacOsTerminal);
+        let groups = menu_groups(&skin);
         let bar = Rect::new(0, 0, 800, 24);
         let headings = heading_layout(&mut font, bar, &groups, 1.0);
         assert!(!headings.is_empty());
         for heading in &headings {
             assert!(heading.rect.x + heading.rect.width <= 800);
         }
-        let entries = entries_for_group(skin, groups[0]);
+        let entries = entries_for_group(&registry, &skin, groups[0]);
         let anchor = headings[0].rect;
         let layout = dropdown_layout(&mut font, &mut small, anchor, &entries, 800, 600, 1.0);
         assert!(layout.panel.x + layout.panel.width <= 800);
@@ -234,20 +257,32 @@ fn group_for_title(title: &str) -> Option<&'static MenuGroup> {
         .find(|group| group.title.eq_ignore_ascii_case(title))
 }
 
-/// Top-level menu groups in the skin's configured heading order.
+/// Top-level menu groups in the definition's configured heading order.
+///
+/// Headings are matched case-insensitively against the built-in group
+/// definitions; unknown headings are skipped.
 #[must_use]
-pub fn menu_groups(skin: SkinId) -> Vec<&'static MenuGroup> {
-    profile(skin)
+pub fn menu_groups(definition: &SkinDefinition) -> Vec<&'static MenuGroup> {
+    definition
         .menu_labels
         .iter()
         .filter_map(|title| group_for_title(title))
         .collect()
 }
 
-/// Resolves the skin menu entries listed by `group`.
+/// Resolves the skin menu entries listed by `group` through `registry`.
+///
+/// Built-in skins keep their registry menu ordering; custom skins use the
+/// canonical `MenuCommand::ALL` ordering exposed by the registry.
 #[must_use]
-pub fn entries_for_group(skin: SkinId, group: &MenuGroup) -> Vec<MenuEntry> {
-    let all = menu_entries(skin);
+pub fn entries_for_group(
+    registry: &SkinRegistry,
+    definition: &SkinDefinition,
+    group: &MenuGroup,
+) -> Vec<MenuEntry> {
+    let all = registry
+        .menu_entries(&definition.name)
+        .unwrap_or_else(|| corvnox_skins::menu_entries(SkinId::Kitty));
     group
         .commands
         .iter()

@@ -23,15 +23,23 @@ Current (implemented on Linux):
   fullscreen and host shortcuts.
 - FR-W5 TOML config at `$XDG_CONFIG_HOME/corvnox/window.conf` or
   `$HOME/.config/corvnox/window.conf`; defaults on missing file; ranges,
-  colors, enums, unknown keys and skins validated; theme presets + token
-  overrides; `[ui] skin` and `[ui.modules]` overrides; live reload keeps last
-  good config.
-- FR-W6 Interchangeable skins: `macos-terminal`, `iterm2`, `kitty`,
-  `powershell` with distinct titlebar height/control side/style, tab style,
-  accent, menu labels and default modules; switchable from settings, palette,
-  menu bar or `Ctrl+Alt+]`/`[`. Chrome uses an anti-aliased RGBA canvas with
-  rounded surfaces, soft shadows, vector icons and the system sans UI font;
-  menu bars render skin headings with clickable dropdown panels.
+  colors, enums, unknown keys and skin-id syntax (`[a-z0-9_-]`, 1..=64,
+  alnum ends) validated; `[ui] skin` string accepts built-ins or custom ids;
+  theme presets + token overrides; `[ui.modules]` overrides; `[font] family`
+  and `path` validated printable/bounded; live reload keeps last good config.
+- FR-W6 Interchangeable skins: built-ins `macos-terminal`, `iterm2`, `kitty`,
+  `powershell` remain the base with distinct titlebar height/control side/
+  style, tab style, accent, menu labels and default modules. Custom
+  declarative skins load from `$XDG_CONFIG_HOME/corvnox/skins` (or
+  `$HOME/.config/corvnox/skins`): top-level regular `*.toml` only, sorted, max
+  64 files of 64 KiB, kitty-default DTO with `deny_unknown_fields`, style
+  strings via `corvnox_skins` `FromStr`, `SkinDefinition::validate`; built-ins
+  register first, duplicates rejected, invalid/duplicate files skipped with
+  warnings. Settings, palette, menu bar or `Ctrl+Alt+]`/`[` cycle registry
+  order (built-ins then custom); unknown names warn and fall back to `kitty`.
+  Chrome uses an anti-aliased RGBA canvas with rounded surfaces, soft shadows,
+  vector icons and the system sans UI font; menu bars match definition headings
+  to built-in groups and resolve entries through the registry.
 - FR-W7 Attachable/detachable modules: titlebar, tab bar, actionable menu bar,
   status bar and sidebar; toggled from settings, palette, menu bar or
   `Ctrl+Alt+H/T/M/S/B`; chrome layout reserves only attached modules.
@@ -42,9 +50,10 @@ Current (implemented on Linux):
   to the PTY; no external decode crates or network access.
 - FR-W9 CLI help/version/smoke; `--smoke` verifies window + GPU + PTY +
   renderer; Linux implemented; macOS/Windows skeletons.
-- FR-W10 Wired UX: command palette, settings modal (skin and module fields),
-  theme presets/overrides, best-effort opacity, system font engine with bitmap
-  fallback, accessibility tree model.
+- FR-W10 Wired UX: command palette, settings modal (registry skin cycling and
+  module fields), theme presets/overrides, best-effort opacity, system font
+  engine selecting explicit `path`, then `family`, then discovery with bitmap
+  fallback, accessibility tree model with cloned chrome geometry.
 
 ## Non-functional requirements
 
@@ -66,9 +75,14 @@ Current (implemented on Linux):
   256 images, 1024 placements, 16 MiB payload); malformed input never panics.
 - Clipboard only on explicit user action; copy reads selection or visible
   screen text; paste capped at 1 MiB.
-- Config validates ranges/keys/colors/enums/skins; invalid startup fails;
-  reload keeps last good config and reports first error per message. Settings
-  apply in memory only; writing back to `window.conf` is pending.
+- Config validates ranges/keys/colors/enums/skin-id syntax; invalid startup
+  fails; reload keeps last good config and reports first error per message.
+  Custom skins are hostile input: bounded directory scan (64 files, 64 KiB,
+  top-level regular files, no recursion/symlinks), `deny_unknown_fields`,
+  kitty defaults, style parsing and `SkinDefinition::validate` reject control
+  chars/oversized text/invalid geometry; skip warnings never panic; unknown
+  runtime names fall back to `kitty` with a warning. Settings apply in memory
+  only; writing back to `window.conf` is pending.
 - Transparency/decorations depend on compositor support and are best-effort;
   opaque fallback is safe. Parallel pane rendering is limited to >1 dirty pane
   without system glyphs. Accessibility exposes a pure tree model; AT-SPI
@@ -76,11 +90,11 @@ Current (implemented on Linux):
 
 ## Coverage and gaps
 
-- Tests: 115 unit tests across input, panes, config (skins/modules), UI chrome,
-  menu, skin titlebar, selection, overlays/palette/settings, accessibility,
-  app state, graphics pipeline kernel→store→render, GPU helpers and clipboard.
-  `--smoke` reports `WINDOW_SMOKE_OK frames=2`, verified for all four skins and
-  menu/status/sidebar modules.
+- Tests: 134 unit tests across input, panes, config (custom skin DTO/loader/
+  validation/fallback, skins/modules, fonts), UI chrome/menu/titlebar,
+  selection, overlays/palette/settings skin cycling, accessibility, app state,
+  graphics pipeline, GPU helpers and clipboard. `--smoke` reports
+  `WINDOW_SMOKE_OK frames=2`, verified for all built-ins and menu/status/sidebar.
 - Pending: real AT-SPI adapter, persisting settings to `window.conf`, device-
   loss software fallback, startup bench, animated image scheduling, local file
   consent flow, macOS/Windows real backends and packaging wiring.

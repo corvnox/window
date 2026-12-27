@@ -10,7 +10,7 @@
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 
-use corvnox_skins::{AccentPosition, ControlStyle, SkinId, TabStyle, profile};
+use corvnox_skins::{AccentPosition, ControlStyle, SkinDefinition, TabStyle};
 
 use crate::panes::Rect;
 use crate::ui::{
@@ -102,7 +102,7 @@ impl AppState {
         width.hash(&mut hasher);
         height.hash(&mut hasher);
         self.scale.to_bits().hash(&mut hasher);
-        self.chrome.skin.as_str().hash(&mut hasher);
+        self.chrome.skin.hash(&mut hasher);
         self.chrome.titlebar_height.hash(&mut hasher);
         self.chrome.tab_bar_height.hash(&mut hasher);
         self.chrome.menu_bar_height.hash(&mut hasher);
@@ -115,7 +115,7 @@ impl AppState {
         self.active.hash(&mut hasher);
         self.config.title.hash(&mut hasher);
         self.config.ui.tab_width.hash(&mut hasher);
-        self.config.ui.resolved_modules().hash(&mut hasher);
+        self.resolved_modules().hash(&mut hasher);
         for tab in &self.tabs {
             tab.title.hash(&mut hasher);
             tab.sessions.len().hash(&mut hasher);
@@ -159,16 +159,14 @@ impl AppState {
     fn render_chrome(&mut self, width: u32, height: u32, panes: &[PaneItem]) -> Canvas {
         let theme = self.ui_theme;
         let colors = theme_palette(theme);
-        let chrome = self.chrome;
-        let skin = self.chrome.skin;
+        let chrome = self.chrome.clone();
+        let skin = chrome.skin.clone();
         let active = self.active;
         let scale = self.scale as f32;
         let base_bg = Color::from_rgb(theme.background);
         let tab_titles: Vec<String> = self.tabs.iter().map(|tab| tab.title.clone()).collect();
         let tab_pane_counts: Vec<usize> = self.tabs.iter().map(|tab| tab.sessions.len()).collect();
         let modules: Vec<&'static str> = self
-            .config
-            .ui
             .resolved_modules()
             .iter()
             .map(|module| module.label())
@@ -195,7 +193,7 @@ impl AppState {
         let mut menu_groups_list: Vec<&'static MenuGroup> = Vec::new();
         let mut menu_headings: Vec<HeadingLayout> = Vec::new();
         if chrome.menu_bar_height > 0 && menu_rect.height > 0 {
-            menu_groups_list = menu_groups(skin);
+            menu_groups_list = menu_groups(&skin);
             menu_headings = heading_layout(&mut self.ui_small, menu_rect, &menu_groups_list, scale);
             paint_menu_bar(
                 &mut canvas,
@@ -210,11 +208,11 @@ impl AppState {
         }
 
         if chrome.titlebar_height > 0
-            && let Some(geometry) = TitlebarGeometry::from_skin(
+            && let Some(geometry) = TitlebarGeometry::from_definition(
                 width,
                 chrome.titlebar_height,
                 chrome.menu_bar_height,
-                skin,
+                &skin,
                 self.scale,
             )
         {
@@ -223,7 +221,7 @@ impl AppState {
                 &colors,
                 &mut self.ui_font,
                 geometry,
-                skin,
+                &skin,
                 scale,
                 &title,
                 hover,
@@ -238,7 +236,7 @@ impl AppState {
                     &colors,
                     &mut self.ui_font,
                     bar,
-                    skin,
+                    &skin,
                     scale,
                     &tab_titles,
                     active,
@@ -256,7 +254,7 @@ impl AppState {
                     &mut self.ui_font,
                     &mut self.ui_small,
                     bar,
-                    skin,
+                    &skin,
                     scale,
                     &tab_titles,
                     &tab_pane_counts,
@@ -281,7 +279,7 @@ impl AppState {
                     tab_pane_counts.get(active).copied().unwrap_or(1),
                     "",
                     tab_titles.len(),
-                    skin.label()
+                    skin.label
                 );
                 paint_status_bar(&mut canvas, &colors, &mut self.ui_small, bar, &text, scale);
             }
@@ -290,7 +288,7 @@ impl AppState {
         if let Some(open_index) = menu_open
             && let Some(group) = menu_groups_list.get(open_index).copied()
         {
-            let entries = entries_for_group(skin, group);
+            let entries = entries_for_group(&self.skins, &skin, group);
             let anchor = menu_headings
                 .iter()
                 .find(|heading| heading.index == open_index)
@@ -619,7 +617,7 @@ fn paint_titlebar(
     colors: &Palette,
     font: &mut UiFont,
     geometry: TitlebarGeometry,
-    skin: SkinId,
+    skin: &SkinDefinition,
     scale: f32,
     title: &str,
     hover: Option<TitlebarButton>,
@@ -631,7 +629,7 @@ fn paint_titlebar(
     let h = rect.height as i32;
     canvas.fill_rect(x, y, w, h, colors.chrome_bg);
     canvas.fill_rect(x, y + h - 1, w, 1, colors.hairline.with_alpha(110));
-    let spec = profile(skin).titlebar;
+    let spec = skin.titlebar;
     let controls = spec.controls;
     for (index, (button, button_rect)) in geometry.buttons().into_iter().enumerate() {
         if button_rect.width == 0 || button_rect.height == 0 {
@@ -771,7 +769,7 @@ fn paint_tab_bar(
     colors: &Palette,
     font: &mut UiFont,
     bar: Rect,
-    skin: SkinId,
+    skin: &SkinDefinition,
     scale: f32,
     tab_titles: &[String],
     active: usize,
@@ -786,7 +784,7 @@ fn paint_tab_bar(
     if tab_titles.is_empty() {
         return;
     }
-    let spec = profile(skin).tabs;
+    let spec = skin.tabs;
     let mut layout_spec = spec;
     layout_spec.max_width = tab_width_config;
     let pad_x = (8.0 * scale).round().max(4.0) as u32;
@@ -916,7 +914,7 @@ fn paint_sidebar(
     font: &mut UiFont,
     small: &mut UiFont,
     bar: Rect,
-    skin: SkinId,
+    skin: &SkinDefinition,
     scale: f32,
     tab_titles: &[String],
     tab_pane_counts: &[usize],
@@ -1000,7 +998,7 @@ fn paint_sidebar(
     }
     if draw_section(canvas, small, "INTERFACE", &mut cursor_y) && cursor_y + row_h <= bottom {
         let text_y = center_y(cursor_y, row_h as u32, font);
-        canvas.text(font, skin.label(), left, text_y, colors.fg, content_w);
+        canvas.text(font, &skin.label, left, text_y, colors.fg, content_w);
         cursor_y += row_h + (8.0 * scale).round().max(4.0) as i32;
     }
     if draw_section(canvas, small, "MODULES", &mut cursor_y) {
