@@ -33,6 +33,10 @@ impl SessionBridge {
         self.host.pane_mut().send_key(event)
     }
 
+    pub(crate) fn send_paste(&mut self, text: &str) -> Result<(), SessionError> {
+        self.host.pane_mut().send_paste(text)
+    }
+
     pub(crate) fn resize(&mut self, cols: u16, rows: u16) -> Result<(), SessionError> {
         self.host.pane_mut().resize(cols, rows)
     }

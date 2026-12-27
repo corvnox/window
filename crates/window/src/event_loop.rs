@@ -14,6 +14,7 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::ModifiersState;
 use winit::window::{Window, WindowId};
 
+use crate::clipboard::{self, PasteAction, PasteShortcut};
 use crate::display::Display;
 use crate::keyboard;
 use crate::session_bridge::SessionBridge;
@@ -26,6 +27,7 @@ struct Desktop {
     font: Option<crate::font::ScalableFont>,
     grid: (u16, u16),
     modifiers: ModifiersState,
+    paste_shortcut: PasteShortcut,
 }
 
 impl Desktop {
@@ -67,6 +69,7 @@ impl Desktop {
             font,
             grid,
             modifiers: ModifiersState::empty(),
+            paste_shortcut: PasteShortcut::default(),
         })
     }
 
@@ -189,6 +192,19 @@ impl ApplicationHandler for DesktopApp {
                 Ok(())
             }
 
+            WindowEvent::MouseInput {
+                state: winit::event::ElementState::Pressed,
+                button: winit::event::MouseButton::Right,
+                ..
+            } if std::env::var("CORVNOX_RIGHT_CLICK_PASTE").is_ok_and(|value| value == "1") => {
+                if let Some(text) = clipboard::read_text()
+                    && desktop.session.send_paste(&text).is_err()
+                {
+                    eprintln!("Corvnox: paste rejected by session");
+                }
+                Ok(())
+            }
+
             WindowEvent::KeyboardInput {
                 event,
                 is_synthetic,
@@ -196,6 +212,25 @@ impl ApplicationHandler for DesktopApp {
             } => {
                 if !keyboard::accept_native(event.state, is_synthetic) {
                     return;
+                }
+
+                match desktop.paste_shortcut.handle(
+                    event.physical_key,
+                    &event.logical_key,
+                    event.state,
+                    event.repeat,
+                    desktop.modifiers,
+                ) {
+                    PasteAction::Paste => {
+                        if let Some(text) = clipboard::read_text()
+                            && desktop.session.send_paste(&text).is_err()
+                        {
+                            eprintln!("Corvnox: paste rejected by session");
+                        }
+                        return;
+                    }
+                    PasteAction::Ignore => return,
+                    PasteAction::Forward => {}
                 }
 
                 if let Some(key) = keyboard::translate(&event, desktop.modifiers) {

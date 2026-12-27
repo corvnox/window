@@ -2,6 +2,7 @@
 
 #![forbid(unsafe_code)]
 
+mod clipboard;
 mod config;
 mod display;
 mod event_loop;

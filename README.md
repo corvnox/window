@@ -104,3 +104,15 @@ Measures CPU-side pixel copying, not compositor presentation.
 
 Media de 100 muestras por implementacion.
 Mide la copia de pixeles, no la presentacion del compositor.
+
+### Clipboard support
+
+- UTF-8 text paste via Ctrl+Shift+V.
+- Optional right-click paste with CORVNOX_RIGHT_CLICK_PASTE=1.
+- Single-line text, limited to 1 MiB.
+- Control characters are rejected.
+- Clipboard failures do not terminate the application.
+- Clipboard access uses Arboard.
+- Right-click paste verified on Kali Linux.
+- Host-to-guest clipboard synchronization depends on the VM.
+- Keyboard shortcut validation in UTM remains pending.
