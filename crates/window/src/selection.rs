@@ -166,6 +166,25 @@ pub(crate) struct SelectionState {
 }
 
 impl SelectionState {
+    pub(crate) fn select_range(
+        &mut self,
+        screen: &Screen,
+        start: (usize, usize),
+        end: (usize, usize),
+        offset: usize,
+    ) {
+        self.anchor = None;
+        let size = screen.size();
+
+        self.range =
+            if start.0 < size.rows && end.0 < size.rows && start.1 < size.cols && end.1 < size.cols
+            {
+                Some(Selection::new(start, end, screen, offset))
+            } else {
+                None
+            };
+    }
+
     pub(crate) fn select_screen(&mut self, screen: &Screen, offset: usize) {
         self.anchor = None;
         let size = screen.size();

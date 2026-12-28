@@ -5,6 +5,7 @@ use std::rc::Rc;
 
 use crate::context_menu::ContextMenu;
 use crate::scrollbar::Scrollbar;
+use crate::search_panel::SearchOverlay;
 use crate::selection::Selection;
 use corvnox_render::{CellMetrics, GlyphRasterizer, Rgb8, Surface as Frame};
 use softbuffer::{Context, SoftBufferError, Surface};
@@ -15,6 +16,7 @@ pub(crate) struct Overlays<'a> {
     pub(crate) selection: Option<(Selection, CellMetrics, usize)>,
     pub(crate) scrollbar: Option<(Scrollbar, Rgb8, bool)>,
     pub(crate) menu: Option<&'a ContextMenu>,
+    pub(crate) search: Option<SearchOverlay<'a>>,
     pub(crate) font: Option<&'a mut dyn GlyphRasterizer>,
 }
 
@@ -71,7 +73,9 @@ impl Display {
             );
         }
 
-        if let Some(menu) = overlays.menu {
+        if let Some(search) = overlays.search {
+            search.paint(&mut buffer, width.get() as usize, overlays.font);
+        } else if let Some(menu) = overlays.menu {
             menu.paint(&mut buffer, width.get() as usize, overlays.font);
         }
 

@@ -19,6 +19,8 @@ use crate::context_menu::{ContextMenu, MenuAction};
 use crate::display::{Display, Overlays};
 use crate::keyboard;
 use crate::scrollbar::{SCROLLBAR_WIDTH, Scrollbar};
+use crate::search::{SearchDirection, SearchState};
+use crate::search_panel::{SearchAction, SearchOverlay, SearchPanel};
 use crate::selection::SelectionState;
 use crate::session_bridge::SessionBridge;
 use crate::viewport::Viewport;
@@ -41,6 +43,8 @@ struct Desktop {
     menu_escape_captured: bool,
     scrollbar_enabled: bool,
     scrollbar_drag: Option<(f64, f64)>,
+    search: Option<SearchState>,
+    search_keys: Vec<winit::keyboard::PhysicalKey>,
 }
 
 impl Desktop {
@@ -92,6 +96,8 @@ impl Desktop {
             menu_escape_captured: false,
             scrollbar_enabled: config.window.scrollbar,
             scrollbar_drag: None,
+            search: None,
+            search_keys: Vec::new(),
         })
     }
 
@@ -99,6 +105,10 @@ impl Desktop {
         self.close_menu();
         self.stop_scrollbar_drag();
         self.pointer = None;
+
+        if let Some(search) = self.search.as_mut() {
+            search.invalidate();
+        }
         if size.width == 0 || size.height == 0 {
             return Ok(());
         }
@@ -142,6 +152,21 @@ impl Desktop {
             )
         });
 
+        let search_overlay = self.search.as_ref().and_then(|state| {
+            let screen = self.session.pane().terminal().screen();
+
+            self.search_panel().map(|panel| SearchOverlay {
+                panel,
+                state,
+                pointer: self.pointer,
+                colors: (
+                    screen.default_bg(),
+                    screen.default_fg(),
+                    screen.cursor_color(),
+                ),
+            })
+        });
+
         self.window.pre_present_notify();
         self.display.present(
             &frame,
@@ -153,6 +178,7 @@ impl Desktop {
                     .range()
                     .map(|range| (range, self.renderer.metrics(), usize::from(self.grid.0))),
                 scrollbar,
+                search: search_overlay,
                 menu: self.menu.as_ref(),
                 font: self
                     .font
@@ -202,6 +228,160 @@ impl Desktop {
         }
     }
 
+    fn search_panel(&self) -> Option<SearchPanel> {
+        self.search.as_ref()?;
+
+        SearchPanel::new(
+            self.window.inner_size(),
+            self.renderer.metrics(),
+            self.scrollbar_enabled,
+        )
+    }
+
+    fn open_search(&mut self) {
+        if self.search.is_some() || self.session.pane().terminal().screen().alt_active() {
+            return;
+        }
+
+        self.close_menu();
+        self.stop_scrollbar_drag();
+        self.selection.clear();
+        self.selection.stop_drag();
+        self.search = Some(SearchState::default());
+        self.window.request_redraw();
+    }
+
+    fn close_search(&mut self) -> bool {
+        if self.search.take().is_some() {
+            self.window.request_redraw();
+            true
+        } else {
+            false
+        }
+    }
+
+    fn search_move(&mut self, direction: SearchDirection) {
+        let screen = self.session.pane().terminal().screen();
+
+        let location = self
+            .search
+            .as_mut()
+            .and_then(|state| state.navigate(screen, direction));
+
+        if let Some(location) = location {
+            self.viewport
+                .set_offset(location.offset, screen.clamp_viewport_offset(usize::MAX));
+
+            self.selection
+                .select_range(screen, location.start, location.end, location.offset);
+        } else {
+            self.selection.clear();
+        }
+
+        self.window.request_redraw();
+    }
+
+    fn search_changed(&mut self) {
+        self.selection.clear();
+        self.window.request_redraw();
+    }
+
+    fn search_key(&mut self, event: &winit::event::KeyEvent) -> bool {
+        use winit::keyboard::{Key, KeyCode, NamedKey, PhysicalKey};
+
+        let key = event.physical_key;
+
+        if event.state == ElementState::Released {
+            if let Some(index) = self
+                .search_keys
+                .iter()
+                .position(|captured| *captured == key)
+            {
+                self.search_keys.swap_remove(index);
+                return true;
+            }
+
+            return false;
+        }
+
+        let shortcut = key == PhysicalKey::Code(KeyCode::KeyF)
+            && self.modifiers == (ModifiersState::CONTROL | ModifiersState::SHIFT);
+
+        if self.search.is_none() {
+            if self.search_keys.contains(&key) {
+                return true;
+            }
+
+            if !shortcut || event.repeat || self.session.pane().terminal().screen().alt_active() {
+                return false;
+            }
+
+            self.open_search();
+            self.search_keys.push(key);
+            return true;
+        }
+
+        if !self.search_keys.contains(&key) {
+            self.search_keys.push(key);
+        }
+
+        if shortcut {
+            return true;
+        }
+
+        match &event.logical_key {
+            Key::Named(NamedKey::Escape) => {
+                self.close_search();
+                return true;
+            }
+            Key::Named(NamedKey::Enter | NamedKey::ArrowUp) => {
+                self.search_move(SearchDirection::Older);
+                return true;
+            }
+            Key::Named(NamedKey::ArrowDown) => {
+                self.search_move(SearchDirection::Newer);
+                return true;
+            }
+            _ => {}
+        }
+
+        let Some(state) = self.search.as_mut() else {
+            return true;
+        };
+
+        let paste = key == PhysicalKey::Code(KeyCode::KeyV)
+            && self.modifiers == (ModifiersState::CONTROL | ModifiersState::SHIFT);
+
+        let plain = !self
+            .modifiers
+            .intersects(ModifiersState::CONTROL | ModifiersState::ALT | ModifiersState::SUPER);
+
+        let changed = if paste {
+            clipboard::read_text().is_some_and(|text| state.append(&text))
+        } else {
+            match &event.logical_key {
+                Key::Named(NamedKey::Backspace) => state.backspace(),
+                Key::Character(text) if plain => {
+                    let value = event
+                        .text
+                        .as_deref()
+                        .filter(|value| !value.is_empty())
+                        .unwrap_or(text.as_str());
+
+                    state.append(value)
+                }
+                Key::Named(NamedKey::Space) if plain => state.append(" "),
+                _ => false,
+            }
+        };
+
+        if changed {
+            self.search_changed();
+        }
+
+        true
+    }
+
     fn close_menu(&mut self) -> bool {
         if self.menu.take().is_some() {
             self.window.request_redraw();
@@ -221,6 +401,7 @@ impl Desktop {
                 self.window.inner_size(),
                 self.renderer.metrics(),
                 self.selection.range().is_some(),
+                !screen.alt_active(),
                 (
                     screen.default_bg(),
                     screen.default_fg(),
@@ -242,6 +423,7 @@ impl Desktop {
         match self.pointer.and_then(|point| menu.action_at(point)) {
             Some(MenuAction::Copy) => self.copy_selection(),
             Some(MenuAction::Paste) => self.paste_from_clipboard(),
+            Some(MenuAction::Find) => self.open_search(),
             Some(MenuAction::SelectScreen) => {
                 self.selection.select_screen(
                     self.session.pane().terminal().screen(),
@@ -306,6 +488,12 @@ impl Desktop {
 
         if report.output_bytes > 0 {
             self.close_menu();
+
+            if self.session.pane().terminal().screen().alt_active() {
+                self.close_search();
+            } else if let Some(search) = self.search.as_mut() {
+                search.invalidate();
+            }
             self.selection.clear();
 
             let screen = self.session.pane().terminal().screen();
@@ -396,7 +584,12 @@ impl ApplicationHandler for DesktopApp {
                 desktop.selection.stop_drag();
                 desktop.pointer = None;
                 desktop.menu_escape_captured = false;
+                desktop.search_keys.clear();
                 desktop.close_menu();
+
+                if desktop.search.is_some() {
+                    desktop.window.request_redraw();
+                }
                 desktop.stop_scrollbar_drag();
                 Ok(())
             }
@@ -407,6 +600,10 @@ impl ApplicationHandler for DesktopApp {
                 ..
             } => {
                 desktop.stop_scrollbar_drag();
+
+                if desktop.close_search() {
+                    return;
+                }
 
                 if desktop.clipboard_config.right_click_paste {
                     desktop.close_menu();
@@ -419,6 +616,7 @@ impl ApplicationHandler for DesktopApp {
             }
 
             WindowEvent::MouseWheel { delta, .. } => {
+                desktop.close_search();
                 desktop.close_menu();
                 desktop.stop_scrollbar_drag();
                 let lines = match delta {
@@ -443,7 +641,18 @@ impl ApplicationHandler for DesktopApp {
             }
 
             WindowEvent::CursorMoved { position, .. } => {
+                let previous = desktop.pointer;
                 desktop.pointer = Some(position);
+
+                if let Some(panel) = desktop.search_panel() {
+                    if previous.and_then(|point| panel.action_at(point))
+                        != panel.action_at(position)
+                    {
+                        desktop.window.request_redraw();
+                    }
+
+                    return;
+                }
 
                 if let Some((grab, last_y)) = desktop.scrollbar_drag {
                     if position.y.round() != last_y.round() {
@@ -479,6 +688,9 @@ impl ApplicationHandler for DesktopApp {
             }
 
             WindowEvent::CursorLeft { .. } => {
+                if desktop.search.is_some() {
+                    desktop.window.request_redraw();
+                }
                 desktop.stop_scrollbar_drag();
                 desktop.selection.stop_drag();
                 desktop.pointer = None;
@@ -496,6 +708,30 @@ impl ApplicationHandler for DesktopApp {
                 button: MouseButton::Left,
                 ..
             } => {
+                if desktop.search.is_some() {
+                    if let Some(panel) = desktop.search_panel()
+                        && let Some(point) = desktop.pointer
+                        && panel.contains(point)
+                    {
+                        match panel.action_at(point) {
+                            Some(SearchAction::Prev) => {
+                                desktop.search_move(SearchDirection::Older);
+                            }
+                            Some(SearchAction::Next) => {
+                                desktop.search_move(SearchDirection::Newer);
+                            }
+                            Some(SearchAction::Close) => {
+                                desktop.close_search();
+                            }
+                            None => {}
+                        }
+                    } else {
+                        desktop.close_search();
+                    }
+
+                    return;
+                }
+
                 if desktop.menu.is_some() {
                     desktop.menu_click();
                     return;
@@ -547,6 +783,10 @@ impl ApplicationHandler for DesktopApp {
                 ..
             } => {
                 if !keyboard::accept_native(event.state, is_synthetic) {
+                    return;
+                }
+
+                if desktop.search_key(&event) {
                     return;
                 }
 

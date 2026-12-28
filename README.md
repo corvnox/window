@@ -186,3 +186,22 @@ An interactive themed scrollbar is enabled by default.
 - Set scrollbar = false in the window configuration to disable it.
 
 Verified interactively on Kali Linux.
+
+## History search
+
+Open Find from the context menu or use Ctrl+Shift+F.
+
+- Case-sensitive Unicode search.
+- Streaming KMP matching across scrollback and live rows.
+- Matches can span soft-wrapped lines.
+- Enter or Prev navigates to older matches.
+- Next navigates to newer matches.
+- The active match is highlighted automatically.
+- Search queries are limited to 256 bytes.
+- The most recent 2048 matches are retained.
+- An asterisk indicates truncated result retention.
+- New terminal output invalidates existing results.
+- Search is disabled on the alternate screen.
+
+The mouse-driven search interface was verified on Kali Linux.
+Keyboard shortcut delivery in UTM remains pending validation.
