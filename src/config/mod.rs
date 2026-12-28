@@ -96,7 +96,7 @@ impl Default for WindowConfig {
         Self {
             cell_width: 8,
             cell_height: 16,
-            padding: 0,
+            padding: 10,
             initial_cols: 120,
             initial_rows: 36,
             title: "Corvnox Terminal".to_owned(),
@@ -169,6 +169,13 @@ impl WindowConfig {
                     "{name} must be in {min}..={max}, got {value}"
                 )));
             }
+        }
+        if let Some(indicator) = &self.ui.tab_indicator
+            && indicator.parse::<corvnox_skins::AccentPosition>().is_err()
+        {
+            return Err(ConfigError::new(format!(
+                "ui.tab_indicator must be none, top, bottom/line or dot, got {indicator:?}"
+            )));
         }
         for (name, value, min, max) in [
             ("ui.pane_gap", self.ui.pane_gap, 0, 128),
@@ -293,12 +300,16 @@ mod tests {
     fn defaults_and_samples_parse() {
         let cfg = WindowConfig::parse("").expect("empty TOML is defaults");
         assert_eq!(cfg.cell_width, 8);
+        assert_eq!(cfg.padding, 10);
+        assert!(!cfg.ui.focus_ring);
         assert_eq!(cfg.ui.tab_bar_height, 28);
-        assert_eq!(cfg.theme.preset, ThemePreset::Default);
-        assert_eq!(cfg.theme.focus, "#4fa3ff");
-        assert_eq!(cfg.theme.selection_bg, "#264f78");
+        assert_eq!(cfg.theme.preset, ThemePreset::Berlin);
+        assert_eq!(cfg.theme.background, "#000000");
+        assert_eq!(cfg.theme.foreground, "#cccccc");
+        assert_eq!(cfg.theme.focus, "#ffffff");
+        assert_eq!(cfg.theme.selection_bg, "#333333");
         assert_eq!(cfg.theme.selection_fg, "#ffffff");
-        assert_eq!(cfg.font.size, 16);
+        assert_eq!(cfg.font.size, 12);
         assert_eq!(cfg.font.family, None);
         assert_eq!(cfg.font.path, None);
         assert!(cfg.system_font_enabled());
@@ -384,9 +395,18 @@ mod tests {
         assert_eq!(cfg.theme.foreground, "#839496");
         assert_eq!(cfg.theme.ui_background, "#073642");
 
-        let cfg = WindowConfig::parse("[theme]\npreset = \"light\"\n").expect("light");
-        assert_eq!(cfg.theme.preset, ThemePreset::Light);
-        assert_eq!(cfg.theme.background, "#fafafa");
+        let cfg = WindowConfig::parse("[theme]\npreset = \"london\"\n").expect("london");
+        assert_eq!(cfg.theme.preset, ThemePreset::London);
+        assert_eq!(cfg.theme.background, "#ffffff");
+        assert_eq!(cfg.theme.foreground, "#333333");
+
+        let cfg = WindowConfig::parse("[theme]\npreset = \"berlin\"\n").expect("berlin");
+        assert_eq!(cfg.theme.preset, ThemePreset::Berlin);
+        assert_eq!(cfg.theme.background, "#000000");
+        let cfg = WindowConfig::parse("[theme]\npreset = \"light\"\n").expect("light alias");
+        assert_eq!(cfg.theme.preset, ThemePreset::London);
+        let cfg = WindowConfig::parse("[theme]\npreset = \"default\"\n").expect("default alias");
+        assert_eq!(cfg.theme.preset, ThemePreset::Berlin);
 
         assert!(WindowConfig::parse("[theme]\npreset = \"neon\"").is_err());
         assert!(WindowConfig::parse("[theme]\npreset = \"light\"\nbackground = \"nope\"").is_err());
@@ -414,17 +434,22 @@ mod tests {
             assert_eq!(preset.next().previous(), preset);
             assert_eq!(preset.as_str().parse::<ThemePreset>(), Ok(preset));
         }
-        assert_eq!(ThemePreset::Light.next(), ThemePreset::Default);
-        assert_eq!(ThemePreset::Default.previous(), ThemePreset::Light);
-        assert_eq!("darcula".parse::<ThemePreset>(), Ok(ThemePreset::Dracula));
+        assert_eq!(ThemePreset::SolarizedDark.next(), ThemePreset::Berlin);
+        assert_eq!(ThemePreset::Berlin.previous(), ThemePreset::SolarizedDark);
+        assert_eq!(ThemePreset::Berlin.next(), ThemePreset::London);
+        assert_eq!(ThemePreset::London.next(), ThemePreset::Dracula);
+        assert_eq!("default".parse::<ThemePreset>(), Ok(ThemePreset::Berlin));
+        assert_eq!("light".parse::<ThemePreset>(), Ok(ThemePreset::London));
+        assert_eq!("dracula".parse::<ThemePreset>(), Ok(ThemePreset::Dracula));
         assert_eq!(
             "Solarized_Dark".parse::<ThemePreset>(),
             Ok(ThemePreset::SolarizedDark)
         );
         assert!("neon".parse::<ThemePreset>().is_err());
         let mut theme = ThemeConfig::default();
-        theme.apply_preset(ThemePreset::Light);
-        assert_eq!(theme, ThemePreset::Light.theme());
+        assert_eq!(theme, ThemePreset::Berlin.theme());
+        theme.apply_preset(ThemePreset::London);
+        assert_eq!(theme, ThemePreset::London.theme());
     }
 
     #[test]
@@ -488,6 +513,27 @@ mod tests {
             let cfg = WindowConfig::parse(&format!("opacity = {opacity}\n")).expect("opacity");
             assert!((cfg.opacity - opacity).abs() < 1.0e-6);
         }
+    }
+
+    #[test]
+    fn focus_ring_and_indicator_options_parse() {
+        let cfg = WindowConfig::parse("[ui]\nfocus_ring = true\ntab_indicator = \"dot\"\n")
+            .expect("ui options");
+        assert!(cfg.ui.focus_ring);
+        assert_eq!(cfg.ui.tab_indicator.as_deref(), Some("dot"));
+        let cfg = WindowConfig::parse("[ui]\nfocus_ring = false\n").expect("ring off");
+        assert!(!cfg.ui.focus_ring);
+    }
+
+    #[test]
+    fn tab_indicator_override_parses_and_rejects_bad_values() {
+        let cfg = WindowConfig::parse("[ui]\ntab_indicator = \"dot\"\n").expect("dot");
+        assert_eq!(cfg.ui.tab_indicator.as_deref(), Some("dot"));
+        let cfg = WindowConfig::parse("[ui]\ntab_indicator = \"line\"\n").expect("line alias");
+        assert_eq!(cfg.ui.tab_indicator.as_deref(), Some("line"));
+        let cfg = WindowConfig::parse("[ui]\ntab_indicator = \"none\"\n").expect("none");
+        assert_eq!(cfg.ui.tab_indicator.as_deref(), Some("none"));
+        assert!(WindowConfig::parse("[ui]\ntab_indicator = \"triangle\"\n").is_err());
     }
 
     #[test]

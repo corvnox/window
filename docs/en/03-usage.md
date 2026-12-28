@@ -5,25 +5,26 @@ English | [Español](../es/03-usage.md)
 From the repository: `cd /home/x/github/corvnox/window && cargo run --release`. Build once: `cargo build --release && ./target/release/window`. Wayland: `WINIT_UNIX_BACKEND=wayland WAYLAND_DISPLAY=wayland-1 ./target/release/window`. `window` loads TOML config and spawns `$SHELL` (fallback `/bin/sh`) with `initial_cols`/`initial_rows` (default 120x36 cells at 8x16 px plus padding). DPI scales cell metrics, padding and chrome; resize updates each pane grid.
 
 ## Configuration
-TOML at `$XDG_CONFIG_HOME/corvnox/window.conf` or `$HOME/.config/corvnox/window.conf`. Missing files use defaults; unknown keys, invalid values/colors/enums/skin ids fail startup with `config: ...`. Live reload polls every ~500 ms and keeps the last good config on errors. Top-level keys: `cell_width`/`cell_height` 1..=256, `padding` 0..=1024, `initial_cols` 1..=4096, `initial_rows` 1..=2048, `title`, `scrollback_lines` 0..=1_000_000, `opacity` 0.2..=1.0. `[ui]` accepts `tab_bar_height` 0..=512, `pane_gap` 0..=128, `pane_border`/`focus_border` 0..=64 and `tab_width` 1..=4096.
+TOML at `$XDG_CONFIG_HOME/corvnox/window.conf` or `$HOME/.config/corvnox/window.conf`. Missing files use defaults; unknown keys, invalid values/colors/enums/skin ids fail startup with `config: ...`. Live reload polls every ~500 ms and keeps the last good config on errors. Top-level keys: `cell_width`/`cell_height` 1..=256, `padding` 0..=1024 (default 10), `initial_cols` 1..=4096, `initial_rows` 1..=2048, `title`, `scrollback_lines` 0..=1_000_000, `opacity` 0.2..=1.0. `[ui]` accepts `tab_bar_height` 0..=512, `pane_gap` 0..=128, `pane_border`/`focus_border` 0..=64, `focus_ring` (default false; true enables the active-pane ring), `tab_indicator` and `tab_width` 1..=4096.
 
 ```toml
 titlebar_mode = "custom" # native | custom | hidden
 [font]
-size = 16                # 6..=128
+size = 12                # 6..=128 (default 12)
 use_system = true        # false keeps bitmap font
 family = "JetBrains Mono"  # optional family/filename match
 path = "/usr/share/fonts/TTF/DejaVuSansMono.ttf" # TTF/OTF/TTC, wins
 [ui]
 skin = "kitty"           # built-in id or custom skins/<id>.toml
+focus_ring = false       # true enables the active-pane focus ring
 [ui.modules]             # omitted entries inherit skin defaults
 menu_bar = true
 status_bar = true
 sidebar = false
 [theme]
-preset = "default"       # default | dracula | solarized-dark | light
-background = "#0c0c0c"   # overrides win over the preset
-focus = "#4fa3ff"
+preset = "berlin"        # berlin (default) | london (light) | dracula | solarized-dark
+background = "#000000"   # overrides win over the preset
+focus = "#ffffff"
 ```
 
 Font selection prefers `[font].path` (TTF/OTF/TTC), then `[font].family` (case-insensitive filename/family match), then system discovery; unset, unmatched or unloadable values fall back to system discovery. Theme tokens: `background`, `foreground`, `cursor`, `ui_background`, `ui_foreground`, `border`, `focus`, `selection_bg`, `selection_fg` (`#rrggbb`). Schema: [Specification](01-specification.md).
@@ -43,10 +44,10 @@ side = "left"            # left | right
 style = "glyphs"         # traffic-lights | glyphs | dots
 [tabs]
 style = "kitty-compact"  # mac-rounded | iterm-flat | kitty-compact | windows-slanted
-accent = "bottom"        # none | top | bottom
+accent = "bottom"        # none | top | bottom/line | dot
 ```
 
-All tables use `serde(default, deny_unknown_fields)`: omitted titlebar, controls, tabs, spacing (`padding`, `pane_gap`, `pane_border`, `focus_border`, `corner_radius`), module flags and menu_labels inherit kitty. Style strings accept `corvnox_skins` aliases (trimmed, case-insensitive). Validation rejects empty/oversized names, labels or menu labels, control characters, zero dimensions/borders, dimensions over 4096, `title_scale` over 16, `max_width < min_width` and `focus_border < pane_border`. Select a custom skin with `[ui] skin = "aurora"`; an unknown name logs a warning and falls back to `kitty` without crashing. Cycling (`Ctrl+Alt+]`/`[`, menus, settings modal, palette) walks built-ins then custom skins. `[ui.modules]` pins `titlebar`, `tab_bar`, `menu_bar`, `status_bar`, `sidebar`; `titlebar_mode = "custom"` draws skin controls (traffic lights left on macOS/iTerm2, glyphs right on kitty/PowerShell); `opacity` is best-effort.
+All tables use `serde(default, deny_unknown_fields)`: omitted titlebar, controls, tabs, spacing (`padding`, `pane_gap`, `pane_border`, `focus_border`, `corner_radius`), module flags and menu_labels inherit kitty. Style strings accept `corvnox_skins` aliases (trimmed, case-insensitive). Validation rejects empty/oversized names, labels or menu labels, control characters, zero dimensions/borders, dimensions over 4096, `title_scale` over 16, `max_width < min_width` and `focus_border < pane_border`. Select a custom skin with `[ui] skin = "aurora"`; an unknown name logs a warning and falls back to `kitty` without crashing. Cycling (`Ctrl+Alt+]`/`[`, menus, settings modal, palette) walks built-ins then custom skins. `[ui] tab_indicator` optionally overrides the active-tab indicator (`none`, `top`, `bottom`/`line`, `dot`; omitted inherits the skin). `[ui.modules]` pins `titlebar`, `tab_bar`, `menu_bar`, `status_bar`, `sidebar`; `titlebar_mode = "custom"` draws skin controls (traffic lights left on macOS/iTerm2, glyphs right on kitty/PowerShell); `opacity` is best-effort.
 
 ## Images, shortcuts and smoke
 Kitty graphics (`\x1b_G...`, incl. `kitten icat`), Sixel (`\x1bP...q...\x1b\\`) and iTerm2 OSC 1337 `File=...` PNGs decode locally via `corvnox-graphics`, composite under text and stay quota-bounded; Kitty replies return to the PTY. The menu bar is actionable; the sidebar lists tabs, skin and modules; the status bar shows grid/panes/tabs/skin. Palette: type, arrows, enter, esc. Settings: up/down, left/right or +/- adjust, space toggle/cycle, enter apply in memory, esc cancel.

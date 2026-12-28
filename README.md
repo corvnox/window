@@ -6,17 +6,22 @@ Linux is implemented: tabs, split panes with real layout and wgpu multi-view ren
 TOML at `$XDG_CONFIG_HOME/corvnox/window.conf` or `$HOME/.config/corvnox/window.conf`. A missing file uses defaults; unknown keys and invalid values/colors/enums/skin ids fail startup. Live reload polls every ~500 ms, applies valid changes and keeps the last good config on errors. `[font]` tries an explicit TTF/OTF/TTC `path` first, then case-insensitive `family` match, then system discovery, falling back safely; `use_system = false` keeps the bitmap font.
 
 ```toml
+padding = 10             # terminal content padding inside the pane (default 10)
 [font]
-size = 16
+size = 12                # default 12 logical px
 use_system = true
 family = "JetBrains Mono"  # optional family/filename match
 path = "/usr/share/fonts/TTF/DejaVuSansMono.ttf" # TTF/OTF/TTC, wins
 [ui]
 skin = "kitty"           # built-in id or custom skins/<id>.toml
+focus_ring = false       # true enables the blue active-pane focus ring (off by default)
 [ui.modules]             # omitted entries inherit the skin defaults
 menu_bar = true
 status_bar = true
 sidebar = false
+# tab_indicator = "dot"  # optional override: none | top | bottom/line | dot
+[theme]
+preset = "berlin"        # berlin default dark | london light | dracula | solarized-dark
 ```
 
 ## Custom skins
@@ -33,7 +38,7 @@ side = "left"            # left | right
 style = "glyphs"         # traffic-lights | glyphs | dots
 [tabs]
 style = "kitty-compact"  # mac-rounded | iterm-flat | kitty-compact | windows-slanted
-accent = "bottom"        # none | top | bottom
+accent = "bottom"        # none | top | bottom/line | dot
 ```
 
 Full schema, validation bounds, shortcuts and troubleshooting: [Usage](docs/en/03-usage.md). Built-in profiles/registry API: `skins/` crate.

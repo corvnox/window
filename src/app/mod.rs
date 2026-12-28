@@ -120,7 +120,10 @@ impl ApplicationHandler for Application {
         );
         let size = window.inner_size();
         let content = chrome.content_rect(size.width, size.height);
-        let inset = chrome.pane_gap.saturating_add(chrome.pane_border);
+        let inset = chrome
+            .pane_gap
+            .saturating_add(chrome.pane_border)
+            .saturating_add(metrics.padding());
         let cols = ((content.width.saturating_sub(inset.saturating_mul(2))) / metrics.cell_width())
             .max(1) as u16;
         let rows = ((content.height.saturating_sub(inset.saturating_mul(2)))

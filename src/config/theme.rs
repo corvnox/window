@@ -15,36 +15,38 @@ use serde::{Deserialize, Deserializer, Serialize};
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum ThemePreset {
-    /// Corvnox dark default.
+    /// Berlin monochrome dark palette (default; `"default"` alias).
     #[default]
-    Default,
+    #[serde(alias = "default")]
+    Berlin,
+    /// London monochrome light palette (`"light"` alias).
+    #[serde(alias = "light")]
+    London,
     /// Dracula palette (`"darcula"` is accepted as a legacy alias).
     #[serde(alias = "darcula")]
     Dracula,
     /// Solarized dark palette (`"solarized_dark"` is accepted as an alias).
     #[serde(alias = "solarized_dark")]
     SolarizedDark,
-    /// High-contrast light palette.
-    Light,
 }
 
 impl ThemePreset {
     /// Every preset in settings display order.
     pub const ALL: [Self; 4] = [
-        Self::Default,
+        Self::Berlin,
+        Self::London,
         Self::Dracula,
         Self::SolarizedDark,
-        Self::Light,
     ];
 
     /// Stable token used in configuration and settings UI.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
-            Self::Default => "default",
+            Self::Berlin => "berlin",
+            Self::London => "london",
             Self::Dracula => "dracula",
             Self::SolarizedDark => "solarized-dark",
-            Self::Light => "light",
         }
     }
 
@@ -52,10 +54,10 @@ impl ThemePreset {
     #[must_use]
     pub const fn next(self) -> Self {
         match self {
-            Self::Default => Self::Dracula,
+            Self::Berlin => Self::London,
+            Self::London => Self::Dracula,
             Self::Dracula => Self::SolarizedDark,
-            Self::SolarizedDark => Self::Light,
-            Self::Light => Self::Default,
+            Self::SolarizedDark => Self::Berlin,
         }
     }
 
@@ -63,10 +65,10 @@ impl ThemePreset {
     #[must_use]
     pub const fn previous(self) -> Self {
         match self {
-            Self::Default => Self::Light,
-            Self::Dracula => Self::Default,
+            Self::Berlin => Self::SolarizedDark,
             Self::SolarizedDark => Self::Dracula,
-            Self::Light => Self::SolarizedDark,
+            Self::Dracula => Self::London,
+            Self::London => Self::Berlin,
         }
     }
 
@@ -74,11 +76,18 @@ impl ThemePreset {
     #[must_use]
     pub fn theme(self) -> ThemeConfig {
         match self {
-            Self::Default => ThemeConfig::tokens(
+            Self::Berlin => ThemeConfig::tokens(
                 self,
                 [
-                    "#0c0c0c", "#cccccc", "#ffffff", "#181818", "#cccccc", "#303030", "#4fa3ff",
-                    "#264f78", "#ffffff",
+                    "#000000", "#cccccc", "#ffffff", "#000000", "#cccccc", "#333333", "#ffffff",
+                    "#333333", "#ffffff",
+                ],
+            ),
+            Self::London => ThemeConfig::tokens(
+                self,
+                [
+                    "#ffffff", "#333333", "#555555", "#ffffff", "#333333", "#aaaaaa", "#333333",
+                    "#555555", "#ffffff",
                 ],
             ),
             Self::Dracula => ThemeConfig::tokens(
@@ -95,13 +104,6 @@ impl ThemePreset {
                     "#586e75", "#fdf6e3",
                 ],
             ),
-            Self::Light => ThemeConfig::tokens(
-                self,
-                [
-                    "#fafafa", "#383a42", "#526fff", "#eaeaeb", "#383a42", "#d0d0d0", "#4078f2",
-                    "#add6ff", "#000000",
-                ],
-            ),
         }
     }
 }
@@ -111,10 +113,10 @@ impl FromStr for ThemePreset {
 
     fn from_str(value: &str) -> Result<Self, Self::Err> {
         match value.trim().to_ascii_lowercase().as_str() {
-            "default" => Ok(Self::Default),
+            "berlin" | "default" => Ok(Self::Berlin),
+            "london" | "light" => Ok(Self::London),
             "dracula" | "darcula" => Ok(Self::Dracula),
             "solarized-dark" | "solarized_dark" | "solarizeddark" => Ok(Self::SolarizedDark),
-            "light" => Ok(Self::Light),
             other => Err(format!("unknown theme preset {other:?}")),
         }
     }
@@ -190,7 +192,7 @@ impl ThemeConfig {
 
 impl Default for ThemeConfig {
     fn default() -> Self {
-        ThemePreset::Default.theme()
+        ThemePreset::Berlin.theme()
     }
 }
 

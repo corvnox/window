@@ -11,6 +11,7 @@ mod canvas;
 mod chrome;
 mod font;
 mod highlight;
+mod indicator;
 mod menu;
 mod screen_source;
 mod selection;
@@ -23,6 +24,7 @@ pub use canvas::{Canvas, Color};
 pub use chrome::{ChromeGeometry, TITLEBAR_HEIGHT};
 pub use font::UiFont;
 pub use highlight::{SelectionColors, paint_selection};
+pub(crate) use indicator::{indicator_metrics, paint_active_indicator};
 pub use menu::{
     DropdownItemLayout, DropdownLayout, HeadingLayout, MenuGroup, MenuItemRect, dropdown_layout,
     entries_for_group, heading_layout, layout_menu, menu_groups,

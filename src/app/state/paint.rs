@@ -16,7 +16,7 @@ use crate::panes::Rect;
 use crate::ui::{
     Canvas, Color, DropdownLayout, HeadingLayout, MenuGroup, PaletteState, SettingsState,
     TitlebarButton, TitlebarGeometry, UiFont, UiTheme, dropdown_layout, entries_for_group,
-    heading_layout, menu_groups,
+    heading_layout, indicator_metrics, menu_groups, paint_active_indicator,
 };
 
 use super::AppState;
@@ -111,6 +111,7 @@ impl AppState {
         self.chrome.pane_gap.hash(&mut hasher);
         self.chrome.pane_border.hash(&mut hasher);
         self.chrome.focus_border.hash(&mut hasher);
+        self.chrome.focus_ring.hash(&mut hasher);
         self.chrome.tab_width.hash(&mut hasher);
         self.active.hash(&mut hasher);
         self.config.title.hash(&mut hasher);
@@ -187,7 +188,14 @@ impl AppState {
         let (cols, rows) = self.grid_size();
 
         let mut canvas = Canvas::new(width, height);
-        paint_panes(&mut canvas, &colors, panes, scale, base_bg);
+        paint_panes(
+            &mut canvas,
+            &colors,
+            panes,
+            scale,
+            base_bg,
+            chrome.focus_ring,
+        );
 
         let menu_rect = chrome.menu_bar_rect(width, height);
         let mut menu_groups_list: Vec<&'static MenuGroup> = Vec::new();
@@ -241,6 +249,7 @@ impl AppState {
                     &tab_titles,
                     active,
                     tab_width_config,
+                    chrome.tab_indicator,
                 );
             }
         }
@@ -406,6 +415,7 @@ fn paint_panes(
     panes: &[PaneItem],
     scale: f32,
     base_bg: Color,
+    focus_ring: bool,
 ) {
     let radius_f = (8.0 * scale).round().max(2.0);
     let radius = radius_f as u32;
@@ -434,7 +444,7 @@ fn paint_panes(
             radius,
             base_bg,
         );
-        if pane.active {
+        if pane.active && focus_ring {
             canvas.rounded_rect_stroke(
                 x - 2.0 * scale,
                 y - 2.0 * scale,
@@ -774,6 +784,7 @@ fn paint_tab_bar(
     tab_titles: &[String],
     active: usize,
     tab_width_config: u32,
+    indicator_override: Option<AccentPosition>,
 ) {
     let x = bar.x as i32;
     let y = bar.y as i32;
@@ -814,6 +825,10 @@ fn paint_tab_bar(
     }
     .max(2.5);
     let close_thickness = (1.4 * scale).max(1.2);
+    let indicator = indicator_override.unwrap_or(spec.accent);
+    let metrics = indicator_metrics(indicator, scale);
+    let base_pad = metrics.base_pad;
+    let dot_space = metrics.dot_space;
     for (index, slot) in slots.iter().enumerate() {
         if slot.width == 0 || slot.x >= usable {
             continue;
@@ -840,25 +855,14 @@ fn paint_tab_bar(
             );
             canvas.rounded_rect(xf, yf, wf, hf, radius, colors.panel);
             canvas.rounded_rect_stroke(xf, yf, wf, hf, radius, 1.0, colors.hairline);
-            if spec.accent != AccentPosition::None {
-                let line_h = (2.5 * scale).max(2.0);
-                let inset = (10.0 * scale).max(6.0);
-                let ly = match spec.accent {
-                    AccentPosition::Top => yf + 2.0 * scale,
-                    AccentPosition::Bottom => yf + hf - line_h - 2.0 * scale,
-                    AccentPosition::None => yf,
-                };
-                if wf > inset * 2.0 {
-                    canvas.rounded_rect(
-                        xf + inset,
-                        ly,
-                        wf - inset * 2.0,
-                        line_h,
-                        line_h / 2.0,
-                        colors.accent,
-                    );
-                }
-            }
+            paint_active_indicator(
+                canvas,
+                colors.accent,
+                indicator,
+                (xf, yf, wf, hf),
+                scale,
+                metrics,
+            );
         } else {
             canvas.rounded_rect(
                 xf,
@@ -871,7 +875,7 @@ fn paint_tab_bar(
                     .with_alpha(if colors.light { 90 } else { 120 }),
             );
         }
-        let text_left_pad = (12.0 * scale).round().max(8.0) as u32;
+        let text_left_pad = base_pad + dot_space;
         let close_space = if spec.show_close {
             (20.0 * scale).round().max(14.0) as u32
         } else {
@@ -1393,6 +1397,160 @@ mod tests {
         assert!(narrow.ends_with('…'));
         assert!(font.measure(&narrow) <= 60);
         assert_eq!(fit_text(&mut font, text, 0), "");
+    }
+
+    fn preview_ppm(canvas: &Canvas) -> Vec<u8> {
+        let mut out = format!("P6\n{} {}\n255\n", canvas.width(), canvas.height()).into_bytes();
+        for pixel in canvas.rgba().as_chunks::<4>().0 {
+            out.extend_from_slice(&pixel[..3]);
+        }
+        out
+    }
+
+    fn render_skin_preview(
+        registry: &crate::config::SkinRegistry,
+        name: &str,
+        indicator: Option<&str>,
+    ) -> Canvas {
+        let (width, height) = (900_u32, 560_u32);
+        let ui_config = crate::config::UiConfig {
+            skin: name.to_owned(),
+            tab_bar_height: 28,
+            tab_indicator: indicator.map(str::to_owned),
+            ..crate::config::UiConfig::default()
+        };
+        let chrome = crate::ui::ChromeGeometry::from_config_with_registry(
+            &ui_config,
+            crate::config::TitlebarMode::Custom,
+            1.0,
+            registry,
+        );
+        let theme = UiTheme::from_config(&crate::config::ThemeConfig::default());
+        let colors = theme_palette(theme);
+        let skin = chrome.skin.clone();
+        let mut canvas = Canvas::new(width, height);
+        canvas.fill_rect(
+            0,
+            0,
+            width as i32,
+            height as i32,
+            Color::from_rgb(theme.background),
+        );
+        let mut font = UiFont::system(13.0, 1.0);
+        let mut small = UiFont::system(11.0, 1.0);
+        let content = chrome.content_rect(width, height);
+        paint_panes(
+            &mut canvas,
+            &colors,
+            &[PaneItem {
+                id: crate::panes::PaneId::new(1),
+                inner: content,
+                active: true,
+            }],
+            1.0,
+            Color::from_rgb(theme.background),
+            chrome.focus_ring,
+        );
+        let titles = vec![String::from("Tab 1"), String::from("Tab 2")];
+        let groups = menu_groups(&skin);
+        let menu_rect = chrome.menu_bar_rect(width, height);
+        if chrome.menu_bar_height > 0 && menu_rect.height > 0 {
+            let headings = heading_layout(&mut small, menu_rect, &groups, 1.0);
+            paint_menu_bar(
+                &mut canvas,
+                &colors,
+                &mut small,
+                &groups,
+                &headings,
+                None,
+                winit::dpi::PhysicalPosition::new(-1.0, -1.0),
+                1.0,
+            );
+        }
+        if chrome.titlebar_height > 0
+            && let Some(geometry) = TitlebarGeometry::from_definition(
+                width,
+                chrome.titlebar_height,
+                chrome.menu_bar_height,
+                &skin,
+                1.0,
+            )
+        {
+            paint_titlebar(
+                &mut canvas,
+                &colors,
+                &mut font,
+                geometry,
+                &skin,
+                1.0,
+                "Corvnox Terminal",
+                None,
+            );
+        }
+        if chrome.tab_bar_height > 0 {
+            let bar = chrome.tab_bar_rect(width, height);
+            paint_tab_bar(
+                &mut canvas,
+                &colors,
+                &mut font,
+                bar,
+                &skin,
+                1.0,
+                &titles,
+                0,
+                ui_config.tab_width,
+                None,
+            );
+        }
+        if chrome.sidebar_width > 0 {
+            let bar = chrome.sidebar_rect(width, height);
+            let modules = ["Titlebar", "Tab bar", "Menu bar", "Status bar", "Sidebar"];
+            paint_sidebar(
+                &mut canvas,
+                &colors,
+                &mut font,
+                &mut small,
+                bar,
+                &skin,
+                1.0,
+                &titles,
+                &[2, 1],
+                0,
+                &modules,
+            );
+        }
+        if chrome.status_bar_height > 0 {
+            let bar = chrome.status_bar_rect(width, height);
+            paint_status_bar(
+                &mut canvas,
+                &colors,
+                &mut small,
+                bar,
+                "120x36   •   2 panes   •   2 tabs   •   Corvnox",
+                1.0,
+            );
+        }
+        canvas
+    }
+
+    #[test]
+    fn skin_previews_render_to_ppm_for_inspection() {
+        let (registry, _warnings) = crate::config::load_default_registry();
+        let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("target")
+            .join("skin-previews");
+        std::fs::create_dir_all(&dir).expect("create preview directory");
+        for definition in registry.list() {
+            let canvas = render_skin_preview(&registry, &definition.name, None);
+            let path = dir.join(format!("{}.ppm", definition.name));
+            std::fs::write(&path, preview_ppm(&canvas)).expect("write preview ppm");
+            eprintln!("skin preview: {}", path.display());
+            assert!(canvas.width() > 0 && canvas.height() > 0);
+        }
+        let dot = render_skin_preview(&registry, "kitty", Some("dot"));
+        let dot_path = dir.join("kitty-dot.ppm");
+        std::fs::write(&dot_path, preview_ppm(&dot)).expect("write dot preview ppm");
+        eprintln!("skin preview: {}", dot_path.display());
     }
 
     #[test]

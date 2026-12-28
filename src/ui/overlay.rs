@@ -237,7 +237,7 @@ mod tests {
         overlay.handle_key(UiKey::Right);
         overlay.handle_key(UiKey::Char('+'));
         overlay.handle_key(UiKey::Left);
-        assert_eq!(overlay.settings.value_label(), "17");
+        assert_eq!(overlay.settings.value_label(), "13");
         // Opacity row: 100% -> 95%.
         overlay.handle_key(UiKey::Down);
         overlay.handle_key(UiKey::Down);
@@ -251,14 +251,14 @@ mod tests {
         // Theme preset cycled with right.
         overlay.handle_key(UiKey::Down);
         overlay.handle_key(UiKey::Right);
-        assert_eq!(overlay.settings.value_label(), "dracula");
+        assert_eq!(overlay.settings.value_label(), "london");
 
         match overlay.handle_key(UiKey::Enter) {
             OverlayOutcome::ApplyConfig(committed) => {
-                assert_eq!(committed.font.size, 17);
+                assert_eq!(committed.font.size, 13);
                 assert!((committed.opacity - 0.95).abs() < 1.0e-6);
                 assert_eq!(committed.titlebar_mode, TitlebarMode::Custom);
-                assert_eq!(committed.theme.preset, ThemePreset::Dracula);
+                assert_eq!(committed.theme.preset, ThemePreset::London);
             }
             other => panic!("expected ApplyConfig, got {other:?}"),
         }

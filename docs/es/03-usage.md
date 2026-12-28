@@ -5,25 +5,26 @@
 Desde el repositorio: `cd /home/x/github/corvnox/window && cargo run --release`. Compilar una vez: `cargo build --release && ./target/release/window`. Wayland: `WINIT_UNIX_BACKEND=wayland WAYLAND_DISPLAY=wayland-1 ./target/release/window`. `window` carga la config TOML y lanza `$SHELL` (fallback `/bin/sh`) con `initial_cols`/`initial_rows` (120x36 celdas de 8x16 px por defecto más padding). El DPI escala métricas/padding/chrome; redimensionar actualiza la rejilla de cada pane.
 
 ## Configuración
-TOML en `$XDG_CONFIG_HOME/corvnox/window.conf` o `$HOME/.config/corvnox/window.conf`. Si falta se usan defaults; claves desconocidas o valores/colores/enums/ids de skin inválidos fallan al arrancar con `config: ...`. La recarga consulta cada ~500 ms y conserva la última config válida ante errores. Claves superiores: `cell_width`/`cell_height` 1..=256, `padding` 0..=1024, `initial_cols` 1..=4096, `initial_rows` 1..=2048, `title`, `scrollback_lines` 0..=1_000_000, `opacity` 0.2..=1.0. `[ui]` acepta `tab_bar_height` 0..=512, `pane_gap` 0..=128, `pane_border`/`focus_border` 0..=64 y `tab_width` 1..=4096.
+TOML en `$XDG_CONFIG_HOME/corvnox/window.conf` o `$HOME/.config/corvnox/window.conf`. Si falta se usan defaults; claves desconocidas o valores/colores/enums/ids de skin inválidos fallan al arrancar con `config: ...`. La recarga consulta cada ~500 ms y conserva la última config válida ante errores. Claves superiores: `cell_width`/`cell_height` 1..=256, `padding` 0..=1024 (10 por defecto), `initial_cols` 1..=4096, `initial_rows` 1..=2048, `title`, `scrollback_lines` 0..=1_000_000, `opacity` 0.2..=1.0. `[ui]` acepta `tab_bar_height` 0..=512, `pane_gap` 0..=128, `pane_border`/`focus_border` 0..=64, `focus_ring` (false por defecto; true activa el anillo del panel activo), `tab_indicator` y `tab_width` 1..=4096.
 
 ```toml
 titlebar_mode = "custom" # native | custom | hidden
 [font]
-size = 16                # 6..=128
+size = 12                # 6..=128 (12 por defecto)
 use_system = true        # false mantiene la fuente bitmap
 family = "JetBrains Mono"  # coincidencia opcional por familia/nombre de archivo
 path = "/usr/share/fonts/TTF/DejaVuSansMono.ttf" # TTF/OTF/TTC, tiene prioridad
 [ui]
 skin = "kitty"           # id incorporado o skins/<id>.toml propio
+focus_ring = false       # true activa el anillo de foco del panel activo
 [ui.modules]             # omitidas heredan los defaults de la skin
 menu_bar = true
 status_bar = true
 sidebar = false
 [theme]
-preset = "default"       # default | dracula | solarized-dark | light
-background = "#0c0c0c"   # los overrides ganan al preset
-focus = "#4fa3ff"
+preset = "berlin"        # berlin (defecto) | london (claro) | dracula | solarized-dark
+background = "#000000"   # los overrides ganan al preset
+focus = "#ffffff"
 ```
 
 La fuente prefiere `[font].path` (TTF/OTF/TTC), luego `[font].family` (coincidencia sin distinguir mayúsculas por familia/archivo) y luego el descubrimiento del sistema; valores vacíos, sin coincidencia o no cargables vuelven al descubrimiento del sistema. Tokens de tema: `background`, `foreground`, `cursor`, `ui_background`, `ui_foreground`, `border`, `focus`, `selection_bg`, `selection_fg` (`#rrggbb`). Esquema: [Especificación](01-specification.md).
@@ -43,10 +44,10 @@ side = "left"            # left | right
 style = "glyphs"         # traffic-lights | glyphs | dots
 [tabs]
 style = "kitty-compact"  # mac-rounded | iterm-flat | kitty-compact | windows-slanted
-accent = "bottom"        # none | top | bottom
+accent = "bottom"        # none | top | bottom/line | dot
 ```
 
-Todas las tablas usan `serde(default, deny_unknown_fields)`: titlebar, controls, tabs, spacing (`padding`, `pane_gap`, `pane_border`, `focus_border`, `corner_radius`), flags de módulos y menu_labels omitidos heredan kitty. Los estilos aceptan alias de `corvnox_skins` (recortados, sin distinguir mayúsculas). La validación rechaza nombres, etiquetas o entradas de menú vacíos o demasiado largos, caracteres de control, dimensiones/bordes en cero, dimensiones >4096, `title_scale` >16, `max_width < min_width` y `focus_border < pane_border`. Selecciona una skin propia con `[ui] skin = "aurora"`; un nombre desconocido registra un aviso y vuelve a `kitty` sin fallar. El ciclado (`Ctrl+Alt+]`/`[`, menús, settings, paleta) recorre incorporadas y luego propias. `[ui.modules]` fija `titlebar`, `tab_bar`, `menu_bar`, `status_bar`, `sidebar`; `titlebar_mode = "custom"` dibuja los controles de la skin (semáforos a la izquierda en macOS/iTerm2, glifos a la derecha en kitty/PowerShell); `opacity` es best-effort.
+Todas las tablas usan `serde(default, deny_unknown_fields)`: titlebar, controls, tabs, spacing (`padding`, `pane_gap`, `pane_border`, `focus_border`, `corner_radius`), flags de módulos y menu_labels omitidos heredan kitty. Los estilos aceptan alias de `corvnox_skins` (recortados, sin distinguir mayúsculas). La validación rechaza nombres, etiquetas o entradas de menú vacíos o demasiado largos, caracteres de control, dimensiones/bordes en cero, dimensiones >4096, `title_scale` >16, `max_width < min_width` y `focus_border < pane_border`. Selecciona una skin propia con `[ui] skin = "aurora"`; un nombre desconocido registra un aviso y vuelve a `kitty` sin fallar. El ciclado (`Ctrl+Alt+]`/`[`, menús, settings, paleta) recorre incorporadas y luego propias. `[ui] tab_indicator` opcionalmente sobrescribe el indicador de pestaña activa (`none`, `top`, `bottom`/`line`, `dot`; omitido hereda el de la skin). `[ui.modules]` fija `titlebar`, `tab_bar`, `menu_bar`, `status_bar`, `sidebar`; `titlebar_mode = "custom"` dibuja los controles de la skin (semáforos a la izquierda en macOS/iTerm2, glifos a la derecha en kitty/PowerShell); `opacity` es best-effort.
 
 ## Imágenes, atajos y smoke
 Kitty graphics (`\x1b_G...`, incl. `kitten icat`), Sixel (`\x1bP...q...\x1b\\`) e iTerm2 OSC 1337 `File=...` PNG se decodifican localmente con `corvnox-graphics`, se componen bajo el texto y quedan acotados por cuotas; las respuestas Kitty vuelven al PTY. La barra de menú es accionable; la sidebar lista tabs, skin y módulos; la barra de estado muestra rejilla/panes/tabs/skin. Paleta: escribir, flechas, enter, esc. Settings: arriba/abajo, izquierda/derecha o +/- ajustan, espacio alterna/cicla, enter aplica en memoria, esc cancela.

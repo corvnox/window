@@ -42,12 +42,18 @@ pub struct UiConfig {
     pub pane_border: u32,
     /// Active pane focus border thickness.
     pub focus_border: u32,
+    /// Draw the accent focus ring/glow around the active pane (off by default).
+    pub focus_ring: bool,
     /// Maximum tab slot width in logical pixels.
     pub tab_width: u32,
     /// Interchangeable UI skin id: a built-in name (`macos-terminal`,
     /// `iterm2`, `kitty`, `powershell`) or a custom `[a-z0-9_-]` name loaded
     /// from the user skins directory.
     pub skin: String,
+    /// Optional active-tab indicator override: `none`, `top`, `bottom`/`line`,
+    /// or `dot`. `None` inherits the selected skin's `tabs.accent`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tab_indicator: Option<String>,
     /// Attachable/detachable module overrides.
     pub modules: ModuleConfig,
 }
@@ -59,8 +65,10 @@ impl Default for UiConfig {
             pane_gap: 2,
             pane_border: 1,
             focus_border: 2,
+            focus_ring: false,
             tab_width: 180,
             skin: String::from("kitty"),
+            tab_indicator: None,
             modules: ModuleConfig::default(),
         }
     }
@@ -155,7 +163,7 @@ pub struct FontConfig {
 impl Default for FontConfig {
     fn default() -> Self {
         Self {
-            size: 16,
+            size: 12,
             use_system: true,
             family: None,
             path: None,

@@ -47,6 +47,13 @@ pub(crate) fn handle_kernel_event(
             row: row(cursor),
             col: col(cursor),
         }),
+        GraphicsEvent::Clear => {
+            store.clear();
+            GraphicsOutcome {
+                changed: true,
+                replies: Vec::new(),
+            }
+        }
     }
 }
 
@@ -252,6 +259,29 @@ mod tests {
         assert_eq!(surface.pixel(4, 4), Some(Rgb8::new(255, 0, 0)));
         // Sixel red column at row 3 col 2.
         assert_eq!(surface.pixel(24, 64), Some(Rgb8::new(255, 0, 0)));
+    }
+
+    #[test]
+    fn clear_event_drops_all_placements_without_replies() {
+        let mut store = new_store();
+        let rgb = base64(&[255, 0, 0]);
+        let kitty = format!("Ga=T,f=24,s=1,v=1,i=9;{rgb}");
+        let outcome = handle_kernel_event(
+            &mut store,
+            GraphicsEvent::Kitty {
+                payload: kitty.as_bytes().to_vec(),
+                cursor: corvnox_types::CellPos::new(0, 0),
+            },
+            10,
+            20,
+        );
+        assert!(outcome.changed);
+        assert_eq!(store.placement_count(), 1);
+        let cleared = handle_kernel_event(&mut store, GraphicsEvent::Clear, 10, 20);
+        assert!(cleared.changed);
+        assert!(cleared.replies.is_empty());
+        assert_eq!(store.placement_count(), 0);
+        assert_eq!(store.image_count(), 0);
     }
 
     fn base64(bytes: &[u8]) -> String {

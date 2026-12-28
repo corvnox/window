@@ -38,14 +38,14 @@ impl UiTheme {
             Rgb8::new(rgb[0], rgb[1], rgb[2])
         };
         Self {
-            background: color(&config.background, [12, 12, 12]),
+            background: color(&config.background, [0, 0, 0]),
             foreground: color(&config.foreground, [204, 204, 204]),
             cursor: color(&config.cursor, [255, 255, 255]),
-            ui_background: color(&config.ui_background, [24, 24, 24]),
+            ui_background: color(&config.ui_background, [0, 0, 0]),
             ui_foreground: color(&config.ui_foreground, [204, 204, 204]),
-            border: color(&config.border, [48, 48, 48]),
-            focus: color(&config.focus, [79, 163, 255]),
-            selection_bg: color(&config.selection_bg, [38, 79, 120]),
+            border: color(&config.border, [51, 51, 51]),
+            focus: color(&config.focus, [255, 255, 255]),
+            selection_bg: color(&config.selection_bg, [51, 51, 51]),
             selection_fg: color(&config.selection_fg, [255, 255, 255]),
         }
     }
@@ -90,7 +90,7 @@ mod tests {
         assert_eq!(theme.background, Rgb8::new(1, 2, 3));
         assert_eq!(theme.selection_bg, Rgb8::new(16, 32, 48));
         assert_eq!(theme.selection_fg, Rgb8::new(160, 176, 192));
-        assert_eq!(theme.focus, Rgb8::new(79, 163, 255));
+        assert_eq!(theme.focus, Rgb8::new(255, 255, 255));
         assert_eq!(
             theme.render_theme(),
             Theme {

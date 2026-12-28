@@ -22,7 +22,7 @@ pub enum SettingsField {
     OpacityPercent,
     /// Window decoration strategy (`native`, `custom`, `hidden`).
     TitlebarMode,
-    /// Theme preset (`default`, `dracula`, `solarized-dark`, `light`).
+    /// Theme preset (`berlin`, `london`, `dracula`, `solarized-dark`).
     ThemePreset,
     /// Interchangeable interface skin id (built-in or custom registered skin).
     InterfaceSkin,
@@ -406,7 +406,7 @@ mod tests {
     use crate::config::{FontConfig, ThemeConfig, ThemePreset, TitlebarMode, UiConfig};
 
     const DEFAULT_VALUES: [&str; 22] = [
-        "8", "16", "0", "16", "true", "100%", "native", "default", "kitty", "true", "true",
+        "8", "16", "10", "12", "true", "100%", "native", "berlin", "kitty", "true", "true",
         "false", "false", "false", "120", "36", "10000", "28", "2", "1", "2", "180",
     ];
 
@@ -552,16 +552,16 @@ mod tests {
         assert_eq!(state.draft().titlebar_mode, TitlebarMode::Native);
 
         select(&mut state, SettingsField::ThemePreset);
-        assert_eq!(state.value_label(), "default");
+        assert_eq!(state.value_label(), "berlin");
         assert!(state.toggle());
-        assert_eq!(state.draft().theme.preset, ThemePreset::Dracula);
-        assert_eq!(state.draft().theme.background, "#282a36");
+        assert_eq!(state.draft().theme.preset, ThemePreset::London);
+        assert_eq!(state.draft().theme.background, "#ffffff");
         state.increment();
-        assert_eq!(state.draft().theme.preset, ThemePreset::SolarizedDark);
+        assert_eq!(state.draft().theme.preset, ThemePreset::Dracula);
         state.decrement();
         state.decrement();
-        assert_eq!(state.draft().theme.preset, ThemePreset::Default);
-        assert_eq!(state.value_label(), "default");
+        assert_eq!(state.draft().theme.preset, ThemePreset::Berlin);
+        assert_eq!(state.value_label(), "berlin");
 
         let disabled = WindowConfig {
             font: FontConfig {
@@ -669,7 +669,7 @@ mod tests {
         assert!(state.toggle());
         select(&mut state, SettingsField::FontSize);
         state.adjust(2);
-        assert_eq!(state.draft().font.size, 18);
+        assert_eq!(state.draft().font.size, 14);
         select(&mut state, SettingsField::OpacityPercent);
         state.adjust(-4);
         assert_eq!(state.value_label(), "80%");
@@ -683,11 +683,11 @@ mod tests {
         assert_eq!(committed.cell_width, 12);
         assert_eq!(committed.cell_height, 12);
         assert!(committed.system_font_enabled());
-        assert_eq!(committed.font.size, 18);
+        assert_eq!(committed.font.size, 14);
         assert!((committed.opacity - 0.8).abs() < 1.0e-6);
         assert_eq!(committed.titlebar_mode, TitlebarMode::Custom);
-        assert_eq!(committed.theme.preset, ThemePreset::Dracula);
-        assert_eq!(committed.theme.background, "#282a36");
+        assert_eq!(committed.theme.preset, ThemePreset::London);
+        assert_eq!(committed.theme.background, "#ffffff");
         assert_eq!(committed.ui.tab_width, 240);
         assert_eq!(committed.title, "Custom Title");
 

@@ -2,7 +2,7 @@
 
 //! Scaled chrome rectangle geometry and pane insets derived from skins.
 
-use corvnox_skins::{SkinDefinition, SkinRegistry, chrome_layout_with_height};
+use corvnox_skins::{AccentPosition, SkinDefinition, SkinRegistry, chrome_layout_with_height};
 
 use crate::config::skin::resolve_skin;
 use crate::config::{TitlebarMode, UiConfig};
@@ -33,10 +33,14 @@ pub struct ChromeGeometry {
     pub pane_border: u32,
     /// Active pane/focus border in physical pixels.
     pub focus_border: u32,
+    /// Whether the accent focus ring/glow is painted around the active pane.
+    pub focus_ring: bool,
     /// Tab slot max width in physical pixels.
     pub tab_width: u32,
     /// Resolved active skin definition used for this geometry.
     pub skin: SkinDefinition,
+    /// Optional active-tab indicator override from `[ui].tab_indicator`.
+    pub tab_indicator: Option<AccentPosition>,
 }
 
 impl ChromeGeometry {
@@ -93,8 +97,13 @@ impl ChromeGeometry {
             pane_gap: px(config.pane_gap),
             pane_border: px(config.pane_border),
             focus_border: px(config.focus_border),
+            focus_ring: config.focus_ring,
             tab_width: px(config.tab_width),
             skin,
+            tab_indicator: config
+                .tab_indicator
+                .as_deref()
+                .and_then(|value| value.parse::<AccentPosition>().ok()),
         }
     }
 
