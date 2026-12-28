@@ -13,6 +13,14 @@ impl Viewport {
         self.offset
     }
 
+    pub(crate) fn set_offset(&mut self, offset: usize, limit: usize) -> bool {
+        self.remainder = 0.0;
+        let next = offset.min(limit);
+        let changed = self.offset != next;
+        self.offset = next;
+        changed
+    }
+
     pub(crate) fn reset(&mut self) -> bool {
         self.remainder = 0.0;
         core::mem::take(&mut self.offset) != 0
@@ -66,6 +74,19 @@ impl Viewport {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn direct_offset_clamps_and_resets_remainder() {
+        let mut viewport = Viewport::default();
+
+        assert!(!viewport.scroll(0.75, 10));
+        assert!(!viewport.set_offset(0, 10));
+        assert!(!viewport.scroll(0.5, 10));
+
+        assert!(viewport.set_offset(100, 10));
+        assert_eq!(viewport.offset(), 10);
+        assert!(viewport.set_offset(0, 10));
+    }
 
     #[test]
     fn wheel_accumulates_and_clamps() {

@@ -174,3 +174,15 @@ right_click_paste is disabled.
 
 Menu actions are mouse-driven.
 Verified interactively on Kali Linux.
+
+## Scrollbar
+
+An interactive themed scrollbar is enabled by default.
+
+- Drag the thumb or click the track to navigate scrollback.
+- The thumb reflects the visible history position.
+- A reserved gutter prevents overlapping terminal text.
+- The scrollbar is hidden without history and on the alternate screen.
+- Set scrollbar = false in the window configuration to disable it.
+
+Verified interactively on Kali Linux.

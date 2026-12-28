@@ -53,6 +53,7 @@ pub(crate) struct WindowConfig {
     pub(crate) title: String,
     pub(crate) width: u32,
     pub(crate) height: u32,
+    pub(crate) scrollbar: bool,
 }
 
 impl Default for WindowConfig {
@@ -61,6 +62,7 @@ impl Default for WindowConfig {
             title: String::from("Corvnox Terminal"),
             width: 960,
             height: 600,
+            scrollbar: true,
         }
     }
 }
@@ -188,6 +190,15 @@ mod tests {
         assert_eq!(config.window.title, "Corvnox Custom");
         assert_eq!(config.window.width, 1200);
         assert_eq!(config.window.height, 600);
+    }
+
+    #[test]
+    fn scrollbar_is_configurable() {
+        assert!(Config::parse("").unwrap().window.scrollbar);
+
+        let config = Config::parse("[window]\nscrollbar = false").unwrap();
+
+        assert!(!config.window.scrollbar);
     }
 
     #[test]

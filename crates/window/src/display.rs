@@ -4,11 +4,19 @@ use std::num::NonZeroU32;
 use std::rc::Rc;
 
 use crate::context_menu::ContextMenu;
+use crate::scrollbar::Scrollbar;
 use crate::selection::Selection;
 use corvnox_render::{CellMetrics, GlyphRasterizer, Rgb8, Surface as Frame};
 use softbuffer::{Context, SoftBufferError, Surface};
 use winit::dpi::PhysicalSize;
 use winit::window::Window;
+
+pub(crate) struct Overlays<'a> {
+    pub(crate) selection: Option<(Selection, CellMetrics, usize)>,
+    pub(crate) scrollbar: Option<(Scrollbar, Rgb8, bool)>,
+    pub(crate) menu: Option<&'a ContextMenu>,
+    pub(crate) font: Option<&'a mut dyn GlyphRasterizer>,
+}
 
 pub(crate) struct Display {
     surface: Surface<Rc<Window>, Rc<Window>>,
@@ -31,9 +39,7 @@ impl Display {
         frame: &Frame,
         size: PhysicalSize<u32>,
         background: Rgb8,
-        selection: Option<(Selection, CellMetrics, usize)>,
-        menu: Option<&ContextMenu>,
-        font: Option<&mut dyn GlyphRasterizer>,
+        overlays: Overlays<'_>,
     ) -> Result<(), SoftBufferError> {
         let (Some(width), Some(height)) =
             (NonZeroU32::new(size.width), NonZeroU32::new(size.height))
@@ -46,7 +52,7 @@ impl Display {
         let mut buffer = self.surface.buffer_mut()?;
         copy_frame(frame, &mut buffer, width.get() as usize, background);
 
-        if let Some((selection, metrics, cols)) = selection {
+        if let Some((selection, metrics, cols)) = overlays.selection {
             selection.paint(
                 &mut buffer,
                 width.get() as usize,
@@ -55,8 +61,18 @@ impl Display {
                 cols,
             );
         }
-        if let Some(menu) = menu {
-            menu.paint(&mut buffer, width.get() as usize, font);
+        if let Some((bar, accent, dragging)) = overlays.scrollbar {
+            bar.paint(
+                &mut buffer,
+                width.get() as usize,
+                background,
+                accent,
+                dragging,
+            );
+        }
+
+        if let Some(menu) = overlays.menu {
+            menu.paint(&mut buffer, width.get() as usize, overlays.font);
         }
 
         buffer.present()

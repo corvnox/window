@@ -16,8 +16,9 @@ use winit::window::{Window, WindowId};
 
 use crate::clipboard::{self, ClipboardAction, ClipboardShortcut};
 use crate::context_menu::{ContextMenu, MenuAction};
-use crate::display::Display;
+use crate::display::{Display, Overlays};
 use crate::keyboard;
+use crate::scrollbar::{SCROLLBAR_WIDTH, Scrollbar};
 use crate::selection::SelectionState;
 use crate::session_bridge::SessionBridge;
 use crate::viewport::Viewport;
@@ -38,6 +39,8 @@ struct Desktop {
     menu: Option<ContextMenu>,
     pointer: Option<winit::dpi::PhysicalPosition<f64>>,
     menu_escape_captured: bool,
+    scrollbar_enabled: bool,
+    scrollbar_drag: Option<(f64, f64)>,
 }
 
 impl Desktop {
@@ -55,7 +58,7 @@ impl Desktop {
         let window = Rc::new(event_loop.create_window(attributes)?);
         let display = Display::new(Rc::clone(&window))?;
 
-        let grid = grid_size(window.inner_size(), metrics);
+        let grid = grid_size(window.inner_size(), metrics, config.window.scrollbar);
 
         let shell = std::env::var("SHELL")
             .ok()
@@ -87,11 +90,14 @@ impl Desktop {
             menu: None,
             pointer: None,
             menu_escape_captured: false,
+            scrollbar_enabled: config.window.scrollbar,
+            scrollbar_drag: None,
         })
     }
 
     fn resize(&mut self, size: PhysicalSize<u32>) -> Result<(), Box<dyn Error>> {
         self.close_menu();
+        self.stop_scrollbar_drag();
         self.pointer = None;
         if size.width == 0 || size.height == 0 {
             return Ok(());
@@ -99,7 +105,7 @@ impl Desktop {
 
         self.selection.clear();
         self.viewport.reset();
-        let grid = grid_size(size, self.renderer.metrics());
+        let grid = grid_size(size, self.renderer.metrics(), self.scrollbar_enabled);
 
         if grid != self.grid {
             self.session.resize(grid.0, grid.1)?;
@@ -128,21 +134,72 @@ impl Desktop {
                 .render_viewport(terminal, self.viewport.offset())?,
         };
 
+        let scrollbar = self.scrollbar().map(|bar| {
+            (
+                bar,
+                self.session.pane().terminal().screen().cursor_color(),
+                self.scrollbar_drag.is_some(),
+            )
+        });
+
         self.window.pre_present_notify();
         self.display.present(
             &frame,
             size,
             self.session.pane().terminal().screen().default_bg(),
-            self.selection
-                .range()
-                .map(|range| (range, self.renderer.metrics(), usize::from(self.grid.0))),
-            self.menu.as_ref(),
-            self.font
-                .as_mut()
-                .map(|font| font as &mut dyn corvnox_render::GlyphRasterizer),
+            Overlays {
+                selection: self
+                    .selection
+                    .range()
+                    .map(|range| (range, self.renderer.metrics(), usize::from(self.grid.0))),
+                scrollbar,
+                menu: self.menu.as_ref(),
+                font: self
+                    .font
+                    .as_mut()
+                    .map(|font| font as &mut dyn corvnox_render::GlyphRasterizer),
+            },
         )?;
 
         Ok(())
+    }
+
+    fn scrollbar(&self) -> Option<Scrollbar> {
+        if !self.scrollbar_enabled {
+            return None;
+        }
+
+        let screen = self.session.pane().terminal().screen();
+
+        Scrollbar::new(
+            self.window.inner_size(),
+            screen.size().rows,
+            screen.clamp_viewport_offset(usize::MAX),
+            self.viewport.offset(),
+        )
+    }
+
+    fn scroll_to(&mut self, offset: usize) {
+        let limit = self
+            .session
+            .pane()
+            .terminal()
+            .screen()
+            .clamp_viewport_offset(usize::MAX);
+
+        if self.viewport.set_offset(offset, limit) {
+            self.selection.clear();
+            self.window.request_redraw();
+        }
+    }
+
+    fn stop_scrollbar_drag(&mut self) -> bool {
+        if self.scrollbar_drag.take().is_some() {
+            self.window.request_redraw();
+            true
+        } else {
+            false
+        }
     }
 
     fn close_menu(&mut self) -> bool {
@@ -200,6 +257,7 @@ impl Desktop {
     }
 
     fn return_live(&mut self) {
+        self.stop_scrollbar_drag();
         let moved = self.viewport.reset();
         let cleared = self.selection.clear();
 
@@ -256,6 +314,11 @@ impl Desktop {
                 screen.scrollback_len(),
                 screen.clamp_viewport_offset(usize::MAX),
             );
+
+            if self.scrollbar_drag.is_some() && self.scrollbar().is_none() {
+                self.stop_scrollbar_drag();
+            }
+
             self.window.request_redraw();
         }
 
@@ -263,9 +326,10 @@ impl Desktop {
     }
 }
 
-fn grid_size(size: PhysicalSize<u32>, metrics: CellMetrics) -> (u16, u16) {
+fn grid_size(size: PhysicalSize<u32>, metrics: CellMetrics, scrollbar: bool) -> (u16, u16) {
     let padding = metrics.padding().saturating_mul(2);
-    let width = size.width.saturating_sub(padding);
+    let gutter = if scrollbar { SCROLLBAR_WIDTH } else { 0 };
+    let width = size.width.saturating_sub(padding).saturating_sub(gutter);
     let height = size.height.saturating_sub(padding);
     let cols = (width / metrics.cell_width()).clamp(1, 256);
     let rows = (height / metrics.cell_height()).clamp(1, 128);
@@ -333,6 +397,7 @@ impl ApplicationHandler for DesktopApp {
                 desktop.pointer = None;
                 desktop.menu_escape_captured = false;
                 desktop.close_menu();
+                desktop.stop_scrollbar_drag();
                 Ok(())
             }
 
@@ -341,6 +406,8 @@ impl ApplicationHandler for DesktopApp {
                 button: winit::event::MouseButton::Right,
                 ..
             } => {
+                desktop.stop_scrollbar_drag();
+
                 if desktop.clipboard_config.right_click_paste {
                     desktop.close_menu();
                     desktop.paste_from_clipboard();
@@ -353,6 +420,7 @@ impl ApplicationHandler for DesktopApp {
 
             WindowEvent::MouseWheel { delta, .. } => {
                 desktop.close_menu();
+                desktop.stop_scrollbar_drag();
                 let lines = match delta {
                     MouseScrollDelta::LineDelta(_, y) => f64::from(y) * 3.0,
                     MouseScrollDelta::PixelDelta(position) => {
@@ -377,6 +445,23 @@ impl ApplicationHandler for DesktopApp {
             WindowEvent::CursorMoved { position, .. } => {
                 desktop.pointer = Some(position);
 
+                if let Some((grab, last_y)) = desktop.scrollbar_drag {
+                    if position.y.round() != last_y.round() {
+                        desktop.scrollbar_drag = Some((grab, position.y));
+
+                        if let Some(offset) = desktop
+                            .scrollbar()
+                            .and_then(|bar| bar.offset_at(position.y, grab))
+                        {
+                            desktop.scroll_to(offset);
+                        } else {
+                            desktop.stop_scrollbar_drag();
+                        }
+                    }
+
+                    return;
+                }
+
                 if let Some(menu) = desktop.menu.as_mut()
                     && menu.hover(Some(position))
                 {
@@ -394,6 +479,7 @@ impl ApplicationHandler for DesktopApp {
             }
 
             WindowEvent::CursorLeft { .. } => {
+                desktop.stop_scrollbar_drag();
                 desktop.selection.stop_drag();
                 desktop.pointer = None;
 
@@ -415,6 +501,22 @@ impl ApplicationHandler for DesktopApp {
                     return;
                 }
 
+                if let Some(point) = desktop.pointer
+                    && let Some((grab, offset)) =
+                        desktop.scrollbar().and_then(|bar| bar.begin_drag(point))
+                {
+                    desktop.selection.stop_drag();
+                    desktop.selection.clear();
+                    desktop.scrollbar_drag = Some((grab, point.y));
+
+                    if let Some(offset) = offset {
+                        desktop.scroll_to(offset);
+                    }
+
+                    desktop.window.request_redraw();
+                    return;
+                }
+
                 if desktop.selection.press(
                     desktop.renderer.metrics(),
                     desktop.session.pane().terminal().screen(),
@@ -429,6 +531,10 @@ impl ApplicationHandler for DesktopApp {
                 button: MouseButton::Left,
                 ..
             } => {
+                if desktop.stop_scrollbar_drag() {
+                    return;
+                }
+
                 if desktop.selection.release() && desktop.clipboard_config.copy_on_select {
                     desktop.copy_selection();
                 }
@@ -462,6 +568,7 @@ impl ApplicationHandler for DesktopApp {
 
                 if event.state == ElementState::Pressed {
                     desktop.close_menu();
+                    desktop.stop_scrollbar_drag();
                 }
 
                 match desktop.paste_shortcut.handle(
@@ -545,13 +652,25 @@ mod grid_tests {
     #[test]
     fn grid_respects_padding() {
         let metrics = CellMetrics::new(10, 20, 12).unwrap();
-        assert_eq!(grid_size(PhysicalSize::new(480, 300), metrics), (45, 13));
+        assert_eq!(
+            grid_size(PhysicalSize::new(480, 300), metrics, false),
+            (45, 13)
+        );
+    }
+
+    #[test]
+    fn grid_reserves_scrollbar_gutter() {
+        let metrics = CellMetrics::new(10, 20, 12).unwrap();
+        assert_eq!(
+            grid_size(PhysicalSize::new(480, 300), metrics, true),
+            (44, 13),
+        );
     }
 
     #[test]
     fn grid_preserves_minimum_size() {
         assert_eq!(
-            grid_size(PhysicalSize::new(1, 1), CellMetrics::DEFAULT),
+            grid_size(PhysicalSize::new(1, 1), CellMetrics::DEFAULT, true),
             (1, 1)
         );
     }

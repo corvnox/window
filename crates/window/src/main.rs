@@ -9,6 +9,7 @@ mod display;
 mod event_loop;
 mod font;
 mod keyboard;
+mod scrollbar;
 mod selection;
 mod session_bridge;
 mod viewport;
