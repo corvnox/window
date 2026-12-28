@@ -42,6 +42,7 @@ impl SessionBridge {
         }
         let mut config = TerminalConfig::new(usize::from(cols), usize::from(rows));
         config.scrollback_lines = scrollback_lines;
+        config.policy.scroll_events = true;
         let host = SessionHost::direct_with_config(&UnixBackend::new(), spec, config)
             .map_err(|error| WindowError::Session(error.to_string()))?;
         Ok(Self { host, cols, rows })

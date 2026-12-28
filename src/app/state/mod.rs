@@ -617,11 +617,19 @@ impl AppState {
                 let mut graphics_changed = false;
                 let mut replies = Vec::new();
                 for event in events {
-                    if let CoreEvent::Graphics(event) = event {
-                        let store = tab.graphics.entry(*id).or_insert_with(new_store);
-                        let outcome = handle_kernel_event(store, event, cell_width, cell_height);
-                        graphics_changed |= outcome.changed;
-                        replies.extend(outcome.replies);
+                    match event {
+                        CoreEvent::Graphics(event) => {
+                            let store = tab.graphics.entry(*id).or_insert_with(new_store);
+                            let outcome =
+                                handle_kernel_event(store, event, cell_width, cell_height);
+                            graphics_changed |= outcome.changed;
+                            replies.extend(outcome.replies);
+                        }
+                        CoreEvent::Scroll { delta_rows } => {
+                            let store = tab.graphics.entry(*id).or_insert_with(new_store);
+                            graphics_changed |= store.scroll(delta_rows);
+                        }
+                        _ => {}
                     }
                 }
                 for reply in replies {
