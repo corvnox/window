@@ -166,6 +166,22 @@ pub(crate) struct SelectionState {
 }
 
 impl SelectionState {
+    pub(crate) fn select_screen(&mut self, screen: &Screen, offset: usize) {
+        self.anchor = None;
+        let size = screen.size();
+
+        self.range = if size.rows == 0 || size.cols == 0 {
+            None
+        } else {
+            Some(Selection::new(
+                (0, 0),
+                (size.rows - 1, size.cols - 1),
+                screen,
+                offset,
+            ))
+        };
+    }
+
     pub(crate) fn range(&self) -> Option<Selection> {
         self.range
     }
@@ -225,6 +241,20 @@ impl SelectionState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn select_screen_copies_visible_grid() {
+        use corvnox_kernel::{Terminal, TerminalConfig};
+
+        let mut terminal = Terminal::new(TerminalConfig::new(4, 2));
+        terminal.feed_str("ab\r\ncd");
+
+        let mut selection = SelectionState::default();
+        selection.select_screen(terminal.screen(), 0);
+
+        assert_eq!(selection.range().unwrap().text(terminal.screen()), "ab\ncd",);
+        assert!(!selection.release());
+    }
 
     #[test]
     fn hit_testing_respects_padding() {

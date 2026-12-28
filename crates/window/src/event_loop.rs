@@ -15,6 +15,7 @@ use winit::keyboard::ModifiersState;
 use winit::window::{Window, WindowId};
 
 use crate::clipboard::{self, ClipboardAction, ClipboardShortcut};
+use crate::context_menu::{ContextMenu, MenuAction};
 use crate::display::Display;
 use crate::keyboard;
 use crate::selection::SelectionState;
@@ -34,6 +35,9 @@ struct Desktop {
     viewport: Viewport,
     clipboard: Option<arboard::Clipboard>,
     clipboard_config: crate::config::ClipboardConfig,
+    menu: Option<ContextMenu>,
+    pointer: Option<winit::dpi::PhysicalPosition<f64>>,
+    menu_escape_captured: bool,
 }
 
 impl Desktop {
@@ -80,10 +84,15 @@ impl Desktop {
             viewport: Viewport::default(),
             clipboard: None,
             clipboard_config: config.clipboard.with_env_overrides(),
+            menu: None,
+            pointer: None,
+            menu_escape_captured: false,
         })
     }
 
     fn resize(&mut self, size: PhysicalSize<u32>) -> Result<(), Box<dyn Error>> {
+        self.close_menu();
+        self.pointer = None;
         if size.width == 0 || size.height == 0 {
             return Ok(());
         }
@@ -127,9 +136,67 @@ impl Desktop {
             self.selection
                 .range()
                 .map(|range| (range, self.renderer.metrics(), usize::from(self.grid.0))),
+            self.menu.as_ref(),
+            self.font
+                .as_mut()
+                .map(|font| font as &mut dyn corvnox_render::GlyphRasterizer),
         )?;
 
         Ok(())
+    }
+
+    fn close_menu(&mut self) -> bool {
+        if self.menu.take().is_some() {
+            self.window.request_redraw();
+            true
+        } else {
+            false
+        }
+    }
+
+    fn open_menu(&mut self) {
+        self.selection.stop_drag();
+        let screen = self.session.pane().terminal().screen();
+
+        self.menu = self.pointer.and_then(|position| {
+            ContextMenu::new(
+                position,
+                self.window.inner_size(),
+                self.renderer.metrics(),
+                self.selection.range().is_some(),
+                (
+                    screen.default_bg(),
+                    screen.default_fg(),
+                    screen.cursor_color(),
+                ),
+            )
+        });
+
+        self.window.request_redraw();
+    }
+
+    fn menu_click(&mut self) {
+        let Some(menu) = self.menu.take() else {
+            return;
+        };
+
+        self.window.request_redraw();
+
+        match self.pointer.and_then(|point| menu.action_at(point)) {
+            Some(MenuAction::Copy) => self.copy_selection(),
+            Some(MenuAction::Paste) => self.paste_from_clipboard(),
+            Some(MenuAction::SelectScreen) => {
+                self.selection.select_screen(
+                    self.session.pane().terminal().screen(),
+                    self.viewport.offset(),
+                );
+
+                if self.clipboard_config.copy_on_select {
+                    self.copy_selection();
+                }
+            }
+            None => {}
+        }
     }
 
     fn return_live(&mut self) {
@@ -180,6 +247,7 @@ impl Desktop {
         let report = self.session.pump()?;
 
         if report.output_bytes > 0 {
+            self.close_menu();
             self.selection.clear();
 
             let screen = self.session.pane().terminal().screen();
@@ -262,6 +330,9 @@ impl ApplicationHandler for DesktopApp {
             WindowEvent::Focused(false) => {
                 desktop.modifiers = ModifiersState::empty();
                 desktop.selection.stop_drag();
+                desktop.pointer = None;
+                desktop.menu_escape_captured = false;
+                desktop.close_menu();
                 Ok(())
             }
 
@@ -269,12 +340,19 @@ impl ApplicationHandler for DesktopApp {
                 state: winit::event::ElementState::Pressed,
                 button: winit::event::MouseButton::Right,
                 ..
-            } if desktop.clipboard_config.right_click_paste => {
-                desktop.paste_from_clipboard();
+            } => {
+                if desktop.clipboard_config.right_click_paste {
+                    desktop.close_menu();
+                    desktop.paste_from_clipboard();
+                } else {
+                    desktop.open_menu();
+                }
+
                 Ok(())
             }
 
             WindowEvent::MouseWheel { delta, .. } => {
+                desktop.close_menu();
                 let lines = match delta {
                     MouseScrollDelta::LineDelta(_, y) => f64::from(y) * 3.0,
                     MouseScrollDelta::PixelDelta(position) => {
@@ -297,6 +375,13 @@ impl ApplicationHandler for DesktopApp {
             }
 
             WindowEvent::CursorMoved { position, .. } => {
+                desktop.pointer = Some(position);
+
+                if let Some(menu) = desktop.menu.as_mut()
+                    && menu.hover(Some(position))
+                {
+                    desktop.window.request_redraw();
+                }
                 if desktop.selection.moved(
                     position,
                     desktop.renderer.metrics(),
@@ -310,6 +395,13 @@ impl ApplicationHandler for DesktopApp {
 
             WindowEvent::CursorLeft { .. } => {
                 desktop.selection.stop_drag();
+                desktop.pointer = None;
+
+                if let Some(menu) = desktop.menu.as_mut()
+                    && menu.hover(None)
+                {
+                    desktop.window.request_redraw();
+                }
                 Ok(())
             }
 
@@ -318,6 +410,11 @@ impl ApplicationHandler for DesktopApp {
                 button: MouseButton::Left,
                 ..
             } => {
+                if desktop.menu.is_some() {
+                    desktop.menu_click();
+                    return;
+                }
+
                 if desktop.selection.press(
                     desktop.renderer.metrics(),
                     desktop.session.pane().terminal().screen(),
@@ -345,6 +442,26 @@ impl ApplicationHandler for DesktopApp {
             } => {
                 if !keyboard::accept_native(event.state, is_synthetic) {
                     return;
+                }
+
+                if event.physical_key
+                    == winit::keyboard::PhysicalKey::Code(winit::keyboard::KeyCode::Escape)
+                {
+                    if desktop.menu_escape_captured {
+                        if event.state == ElementState::Released {
+                            desktop.menu_escape_captured = false;
+                        }
+                        return;
+                    }
+
+                    if event.state == ElementState::Pressed && desktop.close_menu() {
+                        desktop.menu_escape_captured = true;
+                        return;
+                    }
+                }
+
+                if event.state == ElementState::Pressed {
+                    desktop.close_menu();
                 }
 
                 match desktop.paste_shortcut.handle(

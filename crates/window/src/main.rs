@@ -4,6 +4,7 @@
 
 mod clipboard;
 mod config;
+mod context_menu;
 mod display;
 mod event_loop;
 mod font;

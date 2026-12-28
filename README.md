@@ -158,3 +158,19 @@ when set to 1 or 0.
 
 Paste retains single-line text validation.
 Verified on Kali Linux.
+
+## Context menu
+
+Right-click opens a software-rendered context menu when
+right_click_paste is disabled.
+
+- Copy: copies the current selection.
+- Paste: inserts validated clipboard text.
+- Select screen: selects the visible viewport.
+- Menu colors follow the terminal theme.
+- Copy is disabled when no selection exists.
+- Escape dismisses the menu.
+- Direct right-click paste remains configurable.
+
+Menu actions are mouse-driven.
+Verified interactively on Kali Linux.

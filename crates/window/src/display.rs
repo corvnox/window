@@ -3,8 +3,9 @@
 use std::num::NonZeroU32;
 use std::rc::Rc;
 
+use crate::context_menu::ContextMenu;
 use crate::selection::Selection;
-use corvnox_render::{CellMetrics, Rgb8, Surface as Frame};
+use corvnox_render::{CellMetrics, GlyphRasterizer, Rgb8, Surface as Frame};
 use softbuffer::{Context, SoftBufferError, Surface};
 use winit::dpi::PhysicalSize;
 use winit::window::Window;
@@ -31,6 +32,8 @@ impl Display {
         size: PhysicalSize<u32>,
         background: Rgb8,
         selection: Option<(Selection, CellMetrics, usize)>,
+        menu: Option<&ContextMenu>,
+        font: Option<&mut dyn GlyphRasterizer>,
     ) -> Result<(), SoftBufferError> {
         let (Some(width), Some(height)) =
             (NonZeroU32::new(size.width), NonZeroU32::new(size.height))
@@ -52,6 +55,10 @@ impl Display {
                 cols,
             );
         }
+        if let Some(menu) = menu {
+            menu.paint(&mut buffer, width.get() as usize, font);
+        }
+
         buffer.present()
     }
 }
