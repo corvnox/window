@@ -407,7 +407,7 @@ mod tests {
 
     const DEFAULT_VALUES: [&str; 22] = [
         "8", "16", "10", "12", "true", "100%", "native", "berlin", "kitty", "true", "true",
-        "false", "false", "false", "120", "36", "10000", "28", "2", "1", "2", "180",
+        "false", "false", "false", "120", "36", "10000", "28", "2", "0", "2", "180",
     ];
 
     const BOUNDS: [(SettingsField, &str, &str); 13] = [

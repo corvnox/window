@@ -173,12 +173,12 @@ mod tests {
         let pane_two = tree.find("tab-1-pane-1").expect("pane 1");
         let bounds_one = pane_one.bounds().expect("pane 0 bounds");
         let bounds_two = pane_two.bounds().expect("pane 1 bounds");
-        assert_eq!(bounds_one.y, 63);
-        assert_eq!(bounds_two.y, 64);
+        assert_eq!(bounds_one.y, 62);
+        assert_eq!(bounds_two.y, 62);
         assert!(bounds_two.x > bounds_one.x);
-        // Inactive panes inset by gap+border; the active pane uses focus border.
-        assert_eq!((bounds_one.width, bounds_one.height), (394, 294));
-        assert_eq!((bounds_two.width, bounds_two.height), (392, 292));
+        // Borderless default: both panes inset by the pane gap only.
+        assert_eq!((bounds_one.width, bounds_one.height), (396, 296));
+        assert_eq!((bounds_two.width, bounds_two.height), (396, 296));
     }
 
     #[test]

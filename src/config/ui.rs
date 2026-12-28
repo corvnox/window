@@ -63,7 +63,7 @@ impl Default for UiConfig {
         Self {
             tab_bar_height: 28,
             pane_gap: 2,
-            pane_border: 1,
+            pane_border: 0,
             focus_border: 2,
             focus_ring: false,
             tab_width: 180,

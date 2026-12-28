@@ -5,7 +5,7 @@ English | [Español](../es/03-usage.md)
 From the repository: `cd /home/x/github/corvnox/window && cargo run --release`. Build once: `cargo build --release && ./target/release/window`. Wayland: `WINIT_UNIX_BACKEND=wayland WAYLAND_DISPLAY=wayland-1 ./target/release/window`. `window` loads TOML config and spawns `$SHELL` (fallback `/bin/sh`) with `initial_cols`/`initial_rows` (default 120x36 cells at 8x16 px plus padding). DPI scales cell metrics, padding and chrome; resize updates each pane grid.
 
 ## Configuration
-TOML at `$XDG_CONFIG_HOME/corvnox/window.conf` or `$HOME/.config/corvnox/window.conf`. Missing files use defaults; unknown keys, invalid values/colors/enums/skin ids fail startup with `config: ...`. Live reload polls every ~500 ms and keeps the last good config on errors. Top-level keys: `cell_width`/`cell_height` 1..=256, `padding` 0..=1024 (default 10), `initial_cols` 1..=4096, `initial_rows` 1..=2048, `title`, `scrollback_lines` 0..=1_000_000, `opacity` 0.2..=1.0. `[ui]` accepts `tab_bar_height` 0..=512, `pane_gap` 0..=128, `pane_border`/`focus_border` 0..=64, `focus_ring` (default false; true enables the active-pane ring), `tab_indicator` and `tab_width` 1..=4096.
+TOML at `$XDG_CONFIG_HOME/corvnox/window.conf` or `$HOME/.config/corvnox/window.conf`. Missing files use defaults; unknown keys, invalid values/colors/enums/skin ids fail startup with `config: ...`. Live reload polls every ~500 ms and keeps the last good config on errors. Top-level keys: `cell_width`/`cell_height` 1..=256, `padding` 0..=1024 (default 10), `initial_cols` 1..=4096, `initial_rows` 1..=2048, `title`, `scrollback_lines` 0..=1_000_000, `opacity` 0.2..=1.0. `[ui]` accepts `tab_bar_height` 0..=512, `pane_gap` 0..=128, `pane_border`/`focus_border` 0..=64, `focus_ring` (default false; true enables the active-pane ring), `tab_indicator` and `tab_width` 1..=4096. `pane_border = 0` and `focus_ring = false` (defaults) hide all pane outlines.
 
 ```toml
 titlebar_mode = "custom" # native | custom | hidden
@@ -17,6 +17,7 @@ path = "/usr/share/fonts/TTF/DejaVuSansMono.ttf" # TTF/OTF/TTC, wins
 [ui]
 skin = "kitty"           # built-in id or custom skins/<id>.toml
 focus_ring = false       # true enables the active-pane focus ring
+pane_border = 0          # 0 = no pane outline (default)
 [ui.modules]             # omitted entries inherit skin defaults
 menu_bar = true
 status_bar = true

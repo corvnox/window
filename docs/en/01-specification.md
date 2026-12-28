@@ -60,7 +60,7 @@ English | [Español](../es/01-specification.md)
   `corvnox-graphics`; UI profiles/geometry live in `corvnox-skins`.
 - No unsafe in this crate; winit/wgpu encapsulate platform internals.
 - Input is encoded only through `corvnox-input` via `session`.
-- Defaults: padding 10, font size 12, theme Berlin (monochrome dark; London is monochrome light), focus ring disabled by default (`[ui] focus_ring = true` enables it). Config rejects unknown keys, out-of-range values, non-`#rrggbb` colors,
+- Defaults: padding 10, font size 12, theme Berlin (monochrome dark; London is monochrome light), pane borders and focus ring disabled by default (`[ui] pane_border = 0`, `focus_ring = false`; `pane_border = 1+`/`focus_ring = true` enable them). Config rejects unknown keys, out-of-range values, non-`#rrggbb` colors,
   invalid enums and syntactically invalid skin ids; reload keeps the last valid
   config. Font `[font] family`/`path` are validated printable/bounded and
   resolved path → family → system discovery with fallback.

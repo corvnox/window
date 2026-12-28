@@ -15,6 +15,7 @@ path = "/usr/share/fonts/TTF/DejaVuSansMono.ttf" # TTF/OTF/TTC, wins
 [ui]
 skin = "kitty"           # built-in id or custom skins/<id>.toml
 focus_ring = false       # true enables the blue active-pane focus ring (off by default)
+pane_border = 0          # 0 = no pane outline (default); 1+ draws neutral borders
 [ui.modules]             # omitted entries inherit the skin defaults
 menu_bar = true
 status_bar = true

@@ -172,7 +172,7 @@ impl ChromeGeometry {
     /// Insets a pane's outer layout rect by gap + border for its inner terminal.
     #[must_use]
     pub fn pane_inner_rect(&self, outer: Rect, active: bool) -> Rect {
-        let border = if active {
+        let border = if active && self.focus_ring {
             self.focus_border
         } else {
             self.pane_border
@@ -188,7 +188,7 @@ impl ChromeGeometry {
     /// Border thickness for a pane.
     #[must_use]
     pub const fn border_for(&self, active: bool) -> u32 {
-        if active {
+        if active && self.focus_ring {
             self.focus_border
         } else {
             self.pane_border

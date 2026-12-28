@@ -14,9 +14,9 @@ use corvnox_skins::{AccentPosition, ControlStyle, SkinDefinition, TabStyle};
 
 use crate::panes::Rect;
 use crate::ui::{
-    Canvas, Color, DropdownLayout, HeadingLayout, MenuGroup, PaletteState, SettingsState,
-    TitlebarButton, TitlebarGeometry, UiFont, UiTheme, dropdown_layout, entries_for_group,
-    heading_layout, indicator_metrics, menu_groups, paint_active_indicator,
+    Canvas, ChromeGeometry, Color, DropdownLayout, HeadingLayout, MenuGroup, PaletteState,
+    SettingsState, TitlebarButton, TitlebarGeometry, UiFont, UiTheme, dropdown_layout,
+    entries_for_group, heading_layout, indicator_metrics, menu_groups, paint_active_indicator,
 };
 
 use super::AppState;
@@ -188,14 +188,7 @@ impl AppState {
         let (cols, rows) = self.grid_size();
 
         let mut canvas = Canvas::new(width, height);
-        paint_panes(
-            &mut canvas,
-            &colors,
-            panes,
-            scale,
-            base_bg,
-            chrome.focus_ring,
-        );
+        paint_panes(&mut canvas, &colors, panes, scale, base_bg, &chrome);
 
         let menu_rect = chrome.menu_bar_rect(width, height);
         let mut menu_groups_list: Vec<&'static MenuGroup> = Vec::new();
@@ -415,7 +408,7 @@ fn paint_panes(
     panes: &[PaneItem],
     scale: f32,
     base_bg: Color,
-    focus_ring: bool,
+    chrome: &ChromeGeometry,
 ) {
     let radius_f = (8.0 * scale).round().max(2.0);
     let radius = radius_f as u32;
@@ -427,15 +420,17 @@ fn paint_panes(
         if w <= 2.0 || h <= 2.0 {
             continue;
         }
-        canvas.shadow(
-            x,
-            y + 3.0 * scale,
-            w,
-            h,
-            radius_f,
-            12.0 * scale,
-            colors.shadow,
-        );
+        if chrome.focus_ring || chrome.pane_border > 0 {
+            canvas.shadow(
+                x,
+                y + 3.0 * scale,
+                w,
+                h,
+                radius_f,
+                12.0 * scale,
+                colors.shadow,
+            );
+        }
         canvas.mask_rounded_corners(
             pane.inner.x as i32,
             pane.inner.y as i32,
@@ -444,7 +439,7 @@ fn paint_panes(
             radius,
             base_bg,
         );
-        if pane.active && focus_ring {
+        if pane.active && chrome.focus_ring {
             canvas.rounded_rect_stroke(
                 x - 2.0 * scale,
                 y - 2.0 * scale,
@@ -463,8 +458,16 @@ fn paint_panes(
                 (1.2 * scale).max(1.0),
                 colors.accent.with_alpha(200),
             );
-        } else {
-            canvas.rounded_rect_stroke(x, y, w, h, radius_f, 1.0, colors.hairline.with_alpha(150));
+        } else if chrome.pane_border > 0 {
+            canvas.rounded_rect_stroke(
+                x,
+                y,
+                w,
+                h,
+                radius_f,
+                chrome.pane_border as f32,
+                colors.hairline.with_alpha(150),
+            );
         }
     }
 }
@@ -1449,7 +1452,7 @@ mod tests {
             }],
             1.0,
             Color::from_rgb(theme.background),
-            chrome.focus_ring,
+            &chrome,
         );
         let titles = vec![String::from("Tab 1"), String::from("Tab 2")];
         let groups = menu_groups(&skin);

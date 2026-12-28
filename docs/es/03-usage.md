@@ -5,7 +5,7 @@
 Desde el repositorio: `cd /home/x/github/corvnox/window && cargo run --release`. Compilar una vez: `cargo build --release && ./target/release/window`. Wayland: `WINIT_UNIX_BACKEND=wayland WAYLAND_DISPLAY=wayland-1 ./target/release/window`. `window` carga la config TOML y lanza `$SHELL` (fallback `/bin/sh`) con `initial_cols`/`initial_rows` (120x36 celdas de 8x16 px por defecto más padding). El DPI escala métricas/padding/chrome; redimensionar actualiza la rejilla de cada pane.
 
 ## Configuración
-TOML en `$XDG_CONFIG_HOME/corvnox/window.conf` o `$HOME/.config/corvnox/window.conf`. Si falta se usan defaults; claves desconocidas o valores/colores/enums/ids de skin inválidos fallan al arrancar con `config: ...`. La recarga consulta cada ~500 ms y conserva la última config válida ante errores. Claves superiores: `cell_width`/`cell_height` 1..=256, `padding` 0..=1024 (10 por defecto), `initial_cols` 1..=4096, `initial_rows` 1..=2048, `title`, `scrollback_lines` 0..=1_000_000, `opacity` 0.2..=1.0. `[ui]` acepta `tab_bar_height` 0..=512, `pane_gap` 0..=128, `pane_border`/`focus_border` 0..=64, `focus_ring` (false por defecto; true activa el anillo del panel activo), `tab_indicator` y `tab_width` 1..=4096.
+TOML en `$XDG_CONFIG_HOME/corvnox/window.conf` o `$HOME/.config/corvnox/window.conf`. Si falta se usan defaults; claves desconocidas o valores/colores/enums/ids de skin inválidos fallan al arrancar con `config: ...`. La recarga consulta cada ~500 ms y conserva la última config válida ante errores. Claves superiores: `cell_width`/`cell_height` 1..=256, `padding` 0..=1024 (10 por defecto), `initial_cols` 1..=4096, `initial_rows` 1..=2048, `title`, `scrollback_lines` 0..=1_000_000, `opacity` 0.2..=1.0. `[ui]` acepta `tab_bar_height` 0..=512, `pane_gap` 0..=128, `pane_border`/`focus_border` 0..=64, `focus_ring` (false por defecto; true activa el anillo del panel activo), `tab_indicator` y `tab_width` 1..=4096. `pane_border = 0` y `focus_ring = false` (defecto) ocultan todos los bordes de panel.
 
 ```toml
 titlebar_mode = "custom" # native | custom | hidden
@@ -17,6 +17,7 @@ path = "/usr/share/fonts/TTF/DejaVuSansMono.ttf" # TTF/OTF/TTC, tiene prioridad
 [ui]
 skin = "kitty"           # id incorporado o skins/<id>.toml propio
 focus_ring = false       # true activa el anillo de foco del panel activo
+pane_border = 0          # 0 = sin borde de panel (defecto)
 [ui.modules]             # omitidas heredan los defaults de la skin
 menu_bar = true
 status_bar = true
