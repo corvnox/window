@@ -141,3 +141,20 @@ Mide la copia de pixeles, no la presentacion del compositor.
 - Normal rendering retains its specialized rendering path.
 - History position may shift when the bounded buffer evicts old rows.
 - Wheel navigation and historical clipboard copy verified on Kali.
+
+## Clipboard preferences
+
+Optional settings in corvnox.toml:
+
+    [clipboard]
+    copy_on_select = true
+    right_click_paste = true
+
+Both options default to false.
+
+Environment variables CORVNOX_COPY_ON_SELECT and
+CORVNOX_RIGHT_CLICK_PASTE override the configuration
+when set to 1 or 0.
+
+Paste retains single-line text validation.
+Verified on Kali Linux.

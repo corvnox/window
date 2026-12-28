@@ -13,6 +13,38 @@ pub(crate) struct Config {
     pub(crate) window: WindowConfig,
     pub(crate) font: FontConfig,
     pub(crate) theme: theme::ThemeConfig,
+    pub(crate) clipboard: ClipboardConfig,
+}
+
+#[derive(Debug, Clone, Copy, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub(crate) struct ClipboardConfig {
+    pub(crate) copy_on_select: bool,
+    pub(crate) right_click_paste: bool,
+}
+
+impl ClipboardConfig {
+    pub(crate) fn with_env_overrides(self) -> Self {
+        self.with_overrides(
+            env::var("CORVNOX_COPY_ON_SELECT").ok().as_deref(),
+            env::var("CORVNOX_RIGHT_CLICK_PASTE").ok().as_deref(),
+        )
+    }
+
+    fn with_overrides(self, copy: Option<&str>, paste: Option<&str>) -> Self {
+        Self {
+            copy_on_select: override_flag(self.copy_on_select, copy),
+            right_click_paste: override_flag(self.right_click_paste, paste),
+        }
+    }
+}
+
+fn override_flag(configured: bool, value: Option<&str>) -> bool {
+    match value {
+        Some("1") => true,
+        Some("0") => false,
+        _ => configured,
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -89,6 +121,58 @@ fn config_path() -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn clipboard_defaults_to_disabled() {
+        let config = Config::parse("").unwrap();
+        assert!(!config.clipboard.copy_on_select);
+        assert!(!config.clipboard.right_click_paste);
+    }
+
+    #[test]
+    fn clipboard_preferences_are_parsed() {
+        let config =
+            Config::parse("[clipboard]\ncopy_on_select = true\nright_click_paste = true").unwrap();
+
+        assert!(config.clipboard.copy_on_select);
+        assert!(config.clipboard.right_click_paste);
+
+        let partial = Config::parse("[clipboard]\ncopy_on_select = true").unwrap();
+
+        assert!(partial.clipboard.copy_on_select);
+        assert!(!partial.clipboard.right_click_paste);
+    }
+
+    #[test]
+    fn clipboard_rejects_invalid_settings() {
+        assert!(Config::parse("[clipboard]\nunknown = true",).is_err());
+
+        assert!(Config::parse("[clipboard]\ncopy_on_select = 1",).is_err());
+    }
+
+    #[test]
+    fn clipboard_environment_overrides_configuration() {
+        let config = ClipboardConfig {
+            copy_on_select: false,
+            right_click_paste: true,
+        };
+
+        let result = config.with_overrides(Some("1"), Some("0"));
+        assert!(result.copy_on_select);
+        assert!(!result.right_click_paste);
+    }
+
+    #[test]
+    fn clipboard_invalid_overrides_preserve_configuration() {
+        let config = ClipboardConfig {
+            copy_on_select: true,
+            right_click_paste: false,
+        };
+
+        let result = config.with_overrides(None, Some("invalid"));
+        assert!(result.copy_on_select);
+        assert!(!result.right_click_paste);
+    }
 
     #[test]
     fn default_configuration() {

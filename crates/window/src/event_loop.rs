@@ -33,6 +33,7 @@ struct Desktop {
     selection: SelectionState,
     viewport: Viewport,
     clipboard: Option<arboard::Clipboard>,
+    clipboard_config: crate::config::ClipboardConfig,
 }
 
 impl Desktop {
@@ -78,6 +79,7 @@ impl Desktop {
             selection: SelectionState::default(),
             viewport: Viewport::default(),
             clipboard: None,
+            clipboard_config: config.clipboard.with_env_overrides(),
         })
     }
 
@@ -267,7 +269,7 @@ impl ApplicationHandler for DesktopApp {
                 state: winit::event::ElementState::Pressed,
                 button: winit::event::MouseButton::Right,
                 ..
-            } if std::env::var("CORVNOX_RIGHT_CLICK_PASTE").is_ok_and(|value| value == "1") => {
+            } if desktop.clipboard_config.right_click_paste => {
                 desktop.paste_from_clipboard();
                 Ok(())
             }
@@ -330,9 +332,7 @@ impl ApplicationHandler for DesktopApp {
                 button: MouseButton::Left,
                 ..
             } => {
-                if desktop.selection.release()
-                    && std::env::var("CORVNOX_COPY_ON_SELECT").is_ok_and(|value| value == "1")
-                {
+                if desktop.selection.release() && desktop.clipboard_config.copy_on_select {
                     desktop.copy_selection();
                 }
                 Ok(())
