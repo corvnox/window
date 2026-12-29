@@ -18,12 +18,16 @@ English | [Español](../es/02-build.md)
   `corvnox-input`, `corvnox-render`, `corvnox-graphics`, `corvnox-skins`,
   `fonts`, `corvnox-kernel`, `corvnox-types`.
 - `corvnox-graphics` and `corvnox-skins` have zero external crates; image
-  decoding (PNG/zlib/base64/Sixel/Kitty/iTerm2) is local.
+  decoding (PNG/zlib/base64/Sixel/Kitty/iTerm2) is local. Window materials come
+  from `corvnox-platform::window_material`; effect shaders are WGSL compiled by
+  `wgpu` at runtime.
 - `[patch]` maps git `corvnox/kernel` and `corvnox/libs` dependencies to local
   sibling checkouts for offline staging; `Cargo.lock` is committed.
-- Linux (Wayland first, X11 through winit) is implemented; macOS/Windows
-  hosts are skeletons in `src/hosts/{macos,windows}.rs` with packaging under
-  `packaging/`.
+- Linux (Wayland first, X11 through winit) is implemented, including the GPU
+  compositor/presenter, effects and material dispatch. Windows DWM materials are
+  wired through `cfg(windows)`; the macOS material adapter reports solid
+  fallback; macOS/Windows host skeletons live in `src/hosts/{macos,windows}.rs`
+  with packaging under `packaging/`.
 
 ## Commands
 
@@ -57,29 +61,33 @@ the developer host; CI keeps headless unit tests.
 
 ## Tests
 
-- 180 unit tests cover input (`keys`, `keymap`, `shortcuts`, `mouse`), panes
-  (`layout`, `splits`, `focus`, `zoom`), CLI (`--config`/`--smoke` parsing), `config`
-  (built-in/custom skin ids, custom skin TOML DTO defaults/validation/style
-  parsing, bounded sorted directory loader with warnings/symlink/oversize/cap
-  skips, registry duplicate policy and kitty fallback, module overrides,
-  presets, titlebar, font family/path, opacity, `[clipboard]` defaults/validation,
-  atomic persistence roundtrip/failure paths), `ui` (`chrome/{geometry,tests}`
-  with registry-resolved custom geometry, `menu` skin headings/canonical custom
-  entries, skin `titlebar` definitions, `tabs`, `text`, `selection`,
-  `screen_source`, `highlight`, `theme`, `overlay`/`paste_confirm` confirm-cancel
-  flow, `palette`, `settings` with registry skin cycling/module rows, modern
-  `canvas`/system-UI text, dropdowns, `accessibility`), app state (selection
-  routing/copy text, paint ids, parallel-render predicate, overlay input,
-  config application, kernel `CoreEvent` sanitization/policy/progress/shell
-  marks/hyperlinks, paste modal painting, kernel graphics events through store
-  into rendered pixels, accessibility snapshot), GPU view cache/alpha-mode
-  helpers (`presenter`), `clipboard` (OSC 52 base64/caps/UTF-8/control policy
-  and paste risk detection/cap). Persistence/paste tests use temp paths and
-  never touch the real home directory.
+- Unit tests cover input (`keys`, `keymap`, `shortcuts`, `mouse`), panes
+  (`layout`, `splits`, `focus`, `zoom`), CLI, config (built-in/custom skin ids,
+  custom skin DTO defaults/validation/styles, bounded sorted loader with
+  warnings/symlink/oversize/cap skips, registry duplicate policy and kitty
+  fallback, module overrides, presets, titlebar, font family/path, opacity, new
+  `[ui.window]`/`[ui.rendering]`/`[ui.tabs]`/`[effects]` defaults, parsing,
+  ranges and name bounds, `[clipboard]`, atomic persistence roundtrip/failures).
+- UI tests cover `chrome/{geometry,tests}` with registry-resolved custom
+  geometry, `menu`, skin `titlebar`, `tabs` geometry (new-tab reservation, close
+  thresholds, hit order), `text`, `selection`, `screen_source`, `highlight`,
+  `theme`, `overlay`/`paste_confirm`, `palette`, `settings` registry skin
+  cycling/modules, `canvas`/system-UI text, dropdowns and `accessibility`.
+- App-state tests cover selection routing/copy text, paint ids, parallel-render
+  predicate, overlay input, config application (including rendering options and
+  material/glass/opacity), kernel `CoreEvent` sanitization/policy/progress/shell
+  marks/hyperlinks, paste modal painting, graphics events through store into
+  rendered pixels, cursor-trail tracker/effect frame/deadline/user events, tab
+  button close/activation math, and accessibility snapshots.
+- GPU tests cover view cache/alpha-mode helpers, compositor/presenter helpers,
+  material request/glass/transparency/opacity policy and material log
+  deduplication; effects tests cover `.pipeline` parsing/limits/curves, typed
+  `var` parsing/substitution, WGSL prelude layout, scheduler events/loops/reverse,
+  loader precedence/bounds/`x-trail` built-in and runtime frame/chain layouts.
+- `clipboard` tests cover OSC 52 base64/caps/UTF-8/control policy and paste risk
+  detection/cap. Persistence/paste tests use temp paths and never touch the real
+  home directory.
 - `--smoke` exercises window creation, wgpu adapter/device/surface, shell PTY,
-  themed software renderer, pane/chrome multi-view presentation; expected
-  output: `WINDOW_SMOKE_OK frames=2`. Verified with all four skins and with
-  menu bar, status bar, sidebar and custom titlebar attached.
-- Local `fonts`, `render`, `graphics`, `skins`, `session` and `platform` crates
-  are separate dependencies with their own suites. Custom skin DTO/loader tests
-  use temporary directories and never mutate the user's config environment.
+  themed software renderer, pane/chrome multi-view compositing and presentation;
+  expected output: `WINDOW_SMOKE_OK frames=2`. Local `fonts`, `render`,
+  `graphics`, `skins`, `session` and `platform` crates have their own suites.

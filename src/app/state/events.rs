@@ -14,6 +14,7 @@ use corvnox_kernel::{CoreEvent, ShellMarkKind};
 
 use crate::clipboard::{Osc52Write, empty_read_reply, plan_osc52_read, plan_osc52_write};
 use crate::config::ClipboardConfig;
+use crate::effects::Event as EffectEvent;
 use crate::panes::PaneId;
 
 /// Maximum tab title characters kept by the host.
@@ -109,6 +110,8 @@ pub(crate) enum EventEffect {
     Reply(Vec<u8>),
     /// Request OS user attention (bell).
     RequestAttention,
+    /// Forward an animation event to the effects scheduler.
+    Effects(EffectEvent),
 }
 
 /// Result of applying one kernel event to tab/pane metadata.
@@ -135,6 +138,7 @@ pub(crate) fn apply_event(
             meta.attention = true;
             report.dirty = true;
             report.effects.push(EventEffect::RequestAttention);
+            report.effects.push(EventEffect::Effects(EffectEvent::Bell));
         }
         CoreEvent::TitleChanged(raw) => {
             if let Some(title) = sanitize_title(&raw) {
@@ -385,7 +389,13 @@ mod tests {
         let mut meta = TabEvents::default();
         let report = apply_event(&mut meta, pane(1), CoreEvent::Bell, denied());
         assert!(report.dirty);
-        assert_eq!(report.effects, vec![EventEffect::RequestAttention]);
+        assert_eq!(
+            report.effects,
+            vec![
+                EventEffect::RequestAttention,
+                EventEffect::Effects(EffectEvent::Bell)
+            ]
+        );
         assert!(meta.attention());
         assert!(meta.clear_attention());
         assert!(!meta.attention());

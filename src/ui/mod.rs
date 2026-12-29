@@ -18,6 +18,7 @@ mod menu;
 mod screen_source;
 mod scrollbar;
 mod selection;
+mod tab_color;
 mod tabs;
 mod text;
 mod theme;
@@ -40,7 +41,11 @@ pub use screen_source::ScreenSource;
 pub use scrollbar::Scrollbar;
 pub use selection::{Selection, SelectionSource};
 pub use settings::{SettingsField, SettingsState};
-pub use tabs::{TabVisual, layout_tabs};
+pub use tab_color::{TabColorOverride, TabColorRules};
+pub use tabs::{
+    TabBarGeometry, TabBarHit, TabBarLayoutSpec, TabSlotGeometry, TabVisual, layout_tab_bar,
+    layout_tabs, tab_radius,
+};
 pub use text::{UiImage, render_text, render_text_fit, text_height, text_width};
 pub use theme::{UiTheme, mix};
 pub use titlebar::{TitlebarButton, TitlebarGeometry, TitlebarHit};

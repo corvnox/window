@@ -5,6 +5,7 @@
 mod a11y;
 mod config;
 mod context_menu;
+mod effects;
 mod events;
 mod graphics;
 mod ids;
@@ -15,6 +16,7 @@ mod paste_paint;
 mod render;
 mod scrollbar;
 mod skin;
+mod tab_buttons;
 mod viewport;
 
 use std::collections::{HashMap, HashSet};
@@ -38,22 +40,26 @@ use crate::input::Action;
 use crate::panes::{Axis, PaneId, PaneLayout, Rect};
 use crate::session_bridge::SessionBridge;
 use crate::ui::{
-    Canvas, ChromeGeometry, OverlayState, ScreenSource, Selection, TitlebarButton, UiFont, UiTheme,
+    Canvas, ChromeGeometry, OverlayState, ScreenSource, Selection, TabColorOverride, TabColorRules,
+    TitlebarButton, UiFont, UiTheme,
 };
 
 /// Recent PTY/input activity keeps the short poll interval alive.
 const RECENT_ACTIVITY_WINDOW: Duration = Duration::from_millis(250);
 
 pub(crate) use config::metrics_and_glyphs;
+pub(crate) use effects::next_effects_wake;
 pub(crate) use graphics::{handle_kernel_event, new_store};
 pub(crate) use skin::load_skins;
 
 struct Tab {
+    id: u64,
     layout: PaneLayout,
     sessions: HashMap<PaneId, SessionBridge>,
     next_pane: u64,
     title: String,
     title_from_event: bool,
+    color_override: TabColorOverride,
     selection: Selection,
     selection_pane: PaneId,
     surfaces: HashMap<PaneId, Surface>,
@@ -66,18 +72,20 @@ struct Tab {
 }
 
 impl Tab {
-    fn new(session: SessionBridge, title: String) -> Self {
+    fn new(tab_id: u64, session: SessionBridge, title: String) -> Self {
         let id = PaneId::new(1);
         let mut sessions = HashMap::new();
         sessions.insert(id, session);
         let mut graphics = HashMap::new();
         graphics.insert(id, new_store());
         Self {
+            id: tab_id,
             layout: PaneLayout::new(id),
             sessions,
             next_pane: 2,
             title,
             title_from_event: false,
+            color_override: TabColorOverride::default(),
             selection: Selection::new(),
             selection_pane: id,
             surfaces: HashMap::new(),
@@ -141,6 +149,8 @@ pub struct AppState {
     /// The winit window.
     pub window: Arc<Window>,
     tabs: Vec<Tab>,
+    next_tab_id: u64,
+    tab_color_rules: TabColorRules,
     active: usize,
     renderer: SoftwareRenderer,
     gpu: GpuPresenter,
@@ -168,6 +178,8 @@ pub struct AppState {
     chrome_canvas: Option<Canvas>,
     chrome_canvas_signature: u64,
     menu_open: Option<usize>,
+    effect_epoch: Instant,
+    cursor_trail: effects::CursorTrailTracker,
     /// Whether a new frame should be rendered.
     pub dirty: bool,
     /// Number of frames presented.
@@ -201,12 +213,14 @@ impl AppState {
     pub fn new_with_registry(
         window: Arc<Window>,
         session: SessionBridge,
-        gpu: GpuPresenter,
+        mut gpu: GpuPresenter,
         config: WindowConfig,
         scale: f64,
         smoke: bool,
         skins: SkinRegistry,
     ) -> Result<Self, WindowError> {
+        gpu.apply_effects_config(&config.effects);
+        let effect_epoch = Instant::now();
         let scale = if scale.is_finite() && scale > 0.0 {
             scale
         } else {
@@ -219,7 +233,9 @@ impl AppState {
         let tab_font_size = f64::from(config.ui.tabs.font_size) as f32;
         let state = Self {
             window,
-            tabs: vec![Tab::new(session, "Tab 1".to_owned())],
+            tabs: vec![Tab::new(1, session, "Tab 1".to_owned())],
+            next_tab_id: 2,
+            tab_color_rules: TabColorRules::from_config(&config.ui.tabs),
             active: 0,
             renderer: SoftwareRenderer::new(metrics),
             gpu,
@@ -247,6 +263,8 @@ impl AppState {
             chrome_canvas: None,
             chrome_canvas_signature: 0,
             menu_open: None,
+            effect_epoch,
+            cursor_trail: effects::CursorTrailTracker::default(),
             dirty: true,
             frames: 0,
             should_exit: false,
@@ -527,6 +545,12 @@ impl AppState {
             self.cancel_context_menu();
             self.cancel_scrollbar_drag();
         }
+        let effect_event = if focused {
+            crate::effects::Event::FocusIn
+        } else {
+            crate::effects::Event::FocusOut
+        };
+        self.emit_effect_event(&effect_event);
         self.touch_activity();
         self.dirty = true;
         Ok(())
@@ -612,8 +636,13 @@ impl AppState {
         let (cols, rows) = self.active_tab().active_session()?.size();
         let scrollback_lines = self.scrollback_lines;
         let session = SessionBridge::spawn(cols, rows, scrollback_lines)?;
-        self.tabs
-            .push(Tab::new(session, format!("Tab {}", self.tabs.len() + 1)));
+        let tab_id = self.next_tab_id;
+        self.next_tab_id = self.next_tab_id.saturating_add(1);
+        self.tabs.push(Tab::new(
+            tab_id,
+            session,
+            format!("Tab {}", self.tabs.len() + 1),
+        ));
         self.active = self.tabs.len() - 1;
         self.touch_activity();
         self.refresh_title();
@@ -763,6 +792,7 @@ impl AppState {
         let mut exited_single = false;
         let mut changed = false;
         let mut title_changed = false;
+        let mut effect_events: Vec<crate::effects::Event> = Vec::new();
         let clipboard_config = self.config.clipboard;
         let cell_width = self.metrics.cell_width();
         let cell_height = self.metrics.cell_height();
@@ -848,6 +878,9 @@ impl AppState {
                                                 UserAttentionType::Informational,
                                             ));
                                         }
+                                        events::EventEffect::Effects(event) => {
+                                            effect_events.push(event);
+                                        }
                                     }
                                 }
                             }
@@ -869,6 +902,9 @@ impl AppState {
         }
         if title_changed {
             self.refresh_title();
+        }
+        for event in effect_events {
+            self.emit_effect_event(&event);
         }
         if exited_single && (!self.smoke || self.smoke_seen) {
             self.should_exit = true;

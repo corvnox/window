@@ -7,8 +7,9 @@ use std::thread;
 
 use corvnox_render::{CellMetrics, ImageLayer, KernelView, Surface};
 
+use crate::effects::EffectFrame;
 use crate::error::WindowError;
-use crate::gpu::{FrameView, ViewId};
+use crate::gpu::{FrameLayer, FrameView, ViewId};
 use crate::panes::{PaneId, Rect};
 use crate::session_bridge::SessionBridge;
 use crate::ui::{Selection, SelectionColors, paint_selection};
@@ -27,6 +28,11 @@ pub(super) struct PaneItem {
 impl AppState {
     /// Renders chrome + all visible panes of the active tab and presents with wgpu.
     pub fn render(&mut self) -> Result<(), WindowError> {
+        let options = super::config::render_options(&self.config);
+        if self.renderer.options() != options {
+            self.renderer.set_options(options);
+            self.invalidate_all_panes();
+        }
         let size = self.window.inner_size();
         let content = self.chrome.content_rect(size.width, size.height);
         let (active_id, rects, selection) = {
@@ -57,32 +63,27 @@ impl AppState {
         }
         let rendered = self.render_pane_surfaces(&panes, selection)?;
         let canvas_dirty = self.ensure_chrome_canvas(size.width, size.height, &panes);
-        let bg_color = self.ui_theme.background;
-        let bg_pixel = [bg_color];
-        let mut views: Vec<FrameView<'_>> = Vec::with_capacity(panes.len() + 2);
-        views.push(FrameView {
-            id: ViewId::new(VIEW_WINDOW_BG),
-            pixels: &bg_pixel,
-            rgba: None,
-            width: 1,
-            height: 1,
-            x: 0,
-            y: 0,
-            w: size.width,
-            h: size.height,
-            dirty: true,
-        });
+        let effect_frame = if self.gpu.has_effects() {
+            let (now_ms, now_seconds) = self.effects_now();
+            self.update_cursor_trail(now_ms, now_seconds);
+            self.build_effect_frame(now_ms, now_seconds)
+        } else {
+            EffectFrame::default()
+        };
+        let mut views: Vec<FrameView<'_>> = Vec::with_capacity(panes.len() + 1);
         {
-            let surfaces = &self.tabs[self.active].surfaces;
+            let tab = &self.tabs[self.active];
+            let surfaces = &tab.surfaces;
             for pane in &panes {
                 let Some(surface) = surfaces.get(&pane.id) else {
                     continue;
                 };
                 let frame = pane_frame(pane.inner, surface.width(), surface.height());
                 views.push(FrameView {
-                    id: pane_surface_view_id(pane.id),
+                    id: pane_surface_view_id(tab.id, pane.id),
                     pixels: surface.pixels(),
-                    rgba: None,
+                    rgba: Some(surface.rgba()),
+                    layer: FrameLayer::Content,
                     width: surface.width(),
                     height: surface.height(),
                     x: frame.x,
@@ -98,6 +99,7 @@ impl AppState {
                 id: ViewId::new(VIEW_CHROME_CANVAS),
                 pixels: &[],
                 rgba: Some(canvas.rgba()),
+                layer: FrameLayer::Chrome,
                 width: canvas.width(),
                 height: canvas.height(),
                 x: 0,
@@ -107,7 +109,14 @@ impl AppState {
                 dirty: canvas_dirty,
             });
         }
-        self.gpu.present_views(&views)?;
+        debug_assert!(
+            views
+                .iter()
+                .all(|view| view.id != ViewId::new(VIEW_WINDOW_BG)),
+            "window background is now cleared by the compositor"
+        );
+        self.gpu.set_background_color(self.ui_theme.background);
+        self.gpu.present_views_with_frame(&views, &effect_frame)?;
         self.frames = self.frames.saturating_add(1);
         self.dirty = false;
         if self.smoke && self.frames >= 2 && self.smoke_seen {

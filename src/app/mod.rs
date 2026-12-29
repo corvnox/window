@@ -17,7 +17,9 @@ use winit::window::{Window, WindowId};
 
 use crate::config::{self, ConfigReloader, ConfigWatcher, ReloadEvent, TitlebarMode, WindowConfig};
 use crate::error::WindowError;
-use crate::gpu::GpuPresenter;
+use crate::gpu::{
+    GpuPresenter, MaterialState, glass_for_config, material_request, window_needs_transparency,
+};
 use crate::input::{
     Action, MouseGrid, map_cursor_moved, map_key_event, map_mouse_input, map_mouse_wheel,
     overlay_key, resolve, vertical_wheel_lines,
@@ -106,7 +108,12 @@ impl ApplicationHandler for Application {
         }
         let (width, height) = self.config.initial_size();
         let decorations = self.config.titlebar_mode == TitlebarMode::Native;
-        let transparent = self.config.opacity < 1.0;
+        let material = material_request(&self.config);
+        let preview = corvnox_platform::window_material::resolve_material(
+            material,
+            crate::hosts::platform_info(),
+        );
+        let transparent = window_needs_transparency(&self.config, preview);
         let attributes = Window::default_attributes()
             .with_title(self.config.title.clone())
             .with_inner_size(LogicalSize::new(
@@ -122,6 +129,8 @@ impl ApplicationHandler for Application {
                 return;
             }
         };
+        let resolution = crate::hosts::apply_window_material(window.as_ref(), material);
+        let glass = glass_for_config(&self.config, resolution);
         let scale = window.scale_factor();
         let skins = state::load_skins();
         let (metrics, _) = state::metrics_and_glyphs(&self.config, scale, 0);
@@ -162,7 +171,9 @@ impl ApplicationHandler for Application {
         let gpu =
             match GpuPresenter::new(Arc::clone(&window), &self.instance, size.width, size.height) {
                 Ok(mut gpu) => {
+                    gpu.set_background_opacity(self.config.ui.window.opacity);
                     gpu.set_opacity(self.config.opacity);
+                    gpu.set_material_state(MaterialState::new(resolution, glass));
                     gpu
                 }
                 Err(error) => {
@@ -302,6 +313,7 @@ impl ApplicationHandler for Application {
                 if state.overlay_open()
                     || state.titlebar_contains(position)
                     || state.menu_bar_contains(position)
+                    || state.tab_bar_contains(position)
                 {
                     return;
                 }
@@ -341,6 +353,14 @@ impl ApplicationHandler for Application {
                 }
                 if state.handle_titlebar_mouse(button, button_state) {
                     return;
+                }
+                match state.handle_tab_bar_mouse(button, button_state) {
+                    Ok(true) => return,
+                    Ok(false) => {}
+                    Err(error) => {
+                        self.fail(event_loop, error);
+                        return;
+                    }
                 }
                 if state.handle_scrollbar_mouse(button, button_state) {
                     return;
@@ -453,7 +473,11 @@ impl ApplicationHandler for Application {
             return;
         }
         let now = Instant::now();
-        let wake = next_wake_deadline(now, self.next_reload, state.recently_active(now));
+        let base_wake = next_wake_deadline(now, self.next_reload, state.recently_active(now));
+        let (wake, redraw) = state::next_effects_wake(now, base_wake, state.effects_deadline());
+        if redraw {
+            state.window.request_redraw();
+        }
         event_loop.set_control_flow(ControlFlow::WaitUntil(wake));
     }
 }

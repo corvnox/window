@@ -7,7 +7,7 @@ use corvnox_types::Rgb8;
 use crate::ui::font::UiFont;
 
 /// Straight-alpha RGBA color.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Color {
     /// Red channel.
     pub r: u8,

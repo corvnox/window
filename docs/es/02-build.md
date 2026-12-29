@@ -18,12 +18,16 @@
   `corvnox-input`, `corvnox-render`, `corvnox-graphics`, `corvnox-skins`,
   `fonts`, `corvnox-kernel`, `corvnox-types`.
 - `corvnox-graphics` y `corvnox-skins` no tienen crates externos; la
-  decodificación de imágenes (PNG/zlib/base64/Sixel/Kitty/iTerm2) es local.
+  decodificación de imágenes (PNG/zlib/base64/Sixel/Kitty/iTerm2) es local. Los
+  materiales de ventana vienen de `corvnox-platform::window_material`; los
+  shaders de efectos son WGSL compilados por `wgpu` en runtime.
 - `[patch]` mapea dependencias git `corvnox/kernel` y `corvnox/libs` a checkouts
   hermanos locales para staging offline; `Cargo.lock` está versionado.
-- Linux (Wayland primero, X11 vía winit) está implementado; los hosts
-  macOS/Windows son esqueletos en `src/hosts/{macos,windows}.rs` con empaquetado
-  en `packaging/`.
+- Linux (Wayland primero, X11 vía winit) está implementado, incluidos compositor/
+  presentador GPU, efectos y despacho de materiales. Los materiales DWM de
+  Windows se conectan vía `cfg(windows)`; el adaptador de materiales macOS reporta
+  fallback sólido; los esqueletos de host macOS/Windows viven en
+  `src/hosts/{macos,windows}.rs` con empaquetado en `packaging/`.
 
 ## Comandos
 
@@ -57,30 +61,36 @@ de desarrollo; CI mantiene tests unitarios headless.
 
 ## Pruebas
 
-- 180 tests unitarios cubren input (`keys`, `keymap`, `shortcuts`, `mouse`),
-  panes (`layout`, `splits`, `focus`, `zoom`), CLI (parseo `--config`/`--smoke`),
-  `config` (ids de skins incorporadas/propias, DTO TOML de skin propia con
-  defaults/validación/estilos, cargador de directorio acotado y ordenado con
-  avisos/symlink/tamaño/cupo, política de duplicados y fallback kitty,
-  overrides de módulos, presets, titlebar, fuente family/path, opacidad,
-  defaults/validación de `[clipboard]`, roundtrip/fallos de persistencia
-  atómica), `ui` (`chrome/{geometry,tests}` con geometría propia resuelta por
-  registro, `menu` encabezados/entradas canónicas propias, `titlebar` por
-  definición, `tabs`, `text`, `selection`, `screen_source`, `highlight`,
-  `theme`, `overlay`/`paste_confirm` flujo confirmar-cancelar, `palette`,
-  `settings` con ciclado de skins del registro/módulos, `canvas`/texto del
-  sistema, desplegables, `accessibility`), estado de app (selección/copia, ids
-  de pintura, render paralelo, overlays, aplicación de config, saneo/política/
-  progreso/marcas de shell/hipervínculos de `CoreEvent`, pintura del modal de
-  pegado, eventos de gráficos del kernel → store → píxeles renderizados,
-  snapshot de accesibilidad), helpers GPU y portapapeles (base64/caps/UTF-8/
-  controles OSC 52 y detección/tope de pegado). Las pruebas de persistencia y
-  pegado usan rutas temporales y nunca tocan el home real.
+- Tests unitarios cubren input (`keys`, `keymap`, `shortcuts`, `mouse`), panes
+  (`layout`, `splits`, `focus`, `zoom`), CLI, config (ids de skins incorporadas/
+  propias, DTO de skin propia con defaults/validación/estilos, cargador acotado y
+  ordenado con avisos/symlink/tamaño/cupo, duplicados y fallback kitty, overrides
+  de módulos, presets, titlebar, fuente family/path, opacidad, defaults/parseo/
+  rangos/límites de nombres nuevos de `[ui.window]`/`[ui.rendering]`/`[ui.tabs]`/
+  `[effects]`, `[clipboard]`, roundtrip/fallos de persistencia atómica).
+- UI cubre `chrome/{geometry,tests}` con geometría propia resuelta por registro,
+  `menu`, `titlebar` por skin, geometría de `tabs` (reserva del botón nuevo,
+  umbrales de cierre, orden de hit-test), `text`, `selection`, `screen_source`,
+  `highlight`, `theme`, `overlay`/`paste_confirm`, `palette`, `settings` con
+  ciclado de skins/módulos, `canvas`/texto del sistema, desplegables y
+  `accessibility`.
+- Estado de app cubre selección/copia, ids de pintura, render paralelo, overlays,
+  aplicación de config (incluidas opciones de render y material/glass/opacidad),
+  saneo/política/progreso/marcas de shell/enlaces de `CoreEvent`, pintura del
+  modal de pegado, eventos de gráficos → store → píxeles, tracker de cursor
+  trail/frame/deadline/eventos de usuario, matemática de cierre/activación de
+  botones de tabs y snapshots de accesibilidad.
+- GPU cubre helpers de caché de vistas/alpha-mode, helpers de compositor/
+  presentador, política de petición/glass/transparencia/opacidad de material y
+  deduplicación del log; efectos cubren parseo/límites/curvas de `.pipeline`,
+  `var` tipado/sustitución, layout del preludio WGSL, eventos/loops/reverse del
+  scheduler, precedencia/cotas del loader/built-in `x-trail` y layouts de runtime
+  frame/chain.
+- `clipboard` cubre base64/caps/UTF-8/controles OSC 52 y detección/tope de
+  pegado. Las pruebas de persistencia/pegado usan rutas temporales y nunca tocan
+  el home real.
 - `--smoke` ejercita ventana, adapter/device/surface wgpu, PTY con shell,
-  renderer software con tema y presentación multi-view; salida esperada:
-  `WINDOW_SMOKE_OK frames=2`. Verificado con las cuatro skins y con menú,
-  estado, sidebar y titlebar custom acoplados.
-- Los crates locales `fonts`, `render`, `graphics`, `skins`, `session` y
-  `platform` son dependencias separadas con sus propias suites. Las pruebas del
-  DTO/cargador de skins propias usan directorios temporales y no modifican el
-  entorno de config del usuario.
+  renderer software con tema, composición multi-view de panes/chrome y
+  presentación; salida esperada: `WINDOW_SMOKE_OK frames=2`. Los crates locales
+  `fonts`, `render`, `graphics`, `skins`, `session` y `platform` tienen sus
+  propias suites.

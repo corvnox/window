@@ -77,11 +77,16 @@ impl ChromeGeometry {
             1.0
         };
         let px = |value: u32| (f64::from(value) * scale).round().max(0.0) as u32;
+        let tab_bar_height = if config.tabs.enabled {
+            config.tab_bar_height
+        } else {
+            0
+        };
         let layout = chrome_layout_with_height(
             skin.titlebar.height,
             modules,
             titlebar.is_custom(),
-            config.tab_bar_height,
+            tab_bar_height,
             scale,
         );
         Self {

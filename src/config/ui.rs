@@ -112,30 +112,238 @@ impl Default for ScrollbarConfig {
     }
 }
 
-/// Tab strip typography and edge padding (`[ui.tabs]`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+/// Maximum `[[ui.tabs.color_rules]]` entries.
+pub const MAX_TAB_COLOR_RULES: usize = 64;
+/// Maximum characters in a tab color rule match pattern.
+pub const MAX_TAB_MATCH_PATTERN_CHARS: usize = 128;
+
+/// Per-tab color rule keyed by title/cwd wildcard matchers (`[[ui.tabs.color_rules]]`).
+///
+/// A rule must define at least `match_title` or `match_cwd`; when both are
+/// present both must match. `*` matches any sequence and `?` one character.
+/// Title matching is ASCII case-insensitive; cwd matching is case-sensitive.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct TabColorRuleConfig {
+    /// Optional wildcard pattern matched against the tab title.
+    pub match_title: Option<String>,
+    /// Optional wildcard pattern matched against the active pane cwd.
+    pub match_cwd: Option<String>,
+    /// Optional active tab background (`#rrggbb`).
+    pub active_bg: Option<String>,
+    /// Optional active tab foreground (`#rrggbb`).
+    pub active_fg: Option<String>,
+    /// Optional inactive tab background (`#rrggbb`).
+    pub inactive_bg: Option<String>,
+    /// Optional inactive tab foreground (`#rrggbb`).
+    pub inactive_fg: Option<String>,
+    /// Optional active-tab indicator/accent (`#rrggbb`).
+    pub accent: Option<String>,
+}
+
+/// Tab strip typography, padding, buttons and optional color overrides (`[ui.tabs]`).
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct TabsConfig {
+    /// Show the tab strip and its buttons (default true).
+    pub enabled: bool,
     /// Tab label font size in logical pixels (`6..=64`).
     pub font_size: u32,
     /// Logical horizontal padding from the tab strip edges (`0..=128`).
     pub padding_x: u32,
     /// Logical vertical padding from the tab strip edges (`0..=64`).
     pub padding_y: u32,
+    /// Show the new-tab action button in the tab strip.
+    pub show_new_button: bool,
+    /// Show per-tab close buttons.
+    pub show_close_button: bool,
+    /// Optional tab strip background (`#rrggbb`); default theme chrome background.
+    pub strip_bg: Option<String>,
+    /// Optional active tab background (`#rrggbb`); default theme panel.
+    pub active_bg: Option<String>,
+    /// Optional active tab text (`#rrggbb`); default theme foreground.
+    pub active_fg: Option<String>,
+    /// Optional inactive tab background (`#rrggbb`); default recessed panel.
+    pub inactive_bg: Option<String>,
+    /// Optional inactive tab text (`#rrggbb`); default muted foreground.
+    pub inactive_fg: Option<String>,
+    /// Optional active-tab indicator/accent (`#rrggbb`); default theme accent.
+    pub accent: Option<String>,
+    /// Ordered per-tab color rules; later matching rules override earlier
+    /// fields, and a manual per-tab override wins over every rule.
+    pub color_rules: Vec<TabColorRuleConfig>,
 }
 
 impl Default for TabsConfig {
     fn default() -> Self {
         Self {
+            enabled: true,
             font_size: 13,
             padding_x: 14,
             padding_y: 5,
+            show_new_button: true,
+            show_close_button: true,
+            strip_bg: None,
+            active_bg: None,
+            active_fg: None,
+            inactive_bg: None,
+            inactive_fg: None,
+            accent: None,
+            color_rules: Vec::new(),
+        }
+    }
+}
+
+/// Window background compositing mode (`[ui.window].background`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BackgroundMode {
+    /// Opaque theme background.
+    #[default]
+    Solid,
+    /// Fully transparent background layer.
+    Transparent,
+    /// Compositor blur behind the window.
+    Blur,
+    /// Acrylic material where supported.
+    Acrylic,
+    /// Mica material where supported.
+    Mica,
+    /// Vibrancy material where supported.
+    Vibrancy,
+}
+
+impl BackgroundMode {
+    /// Every mode in display order.
+    pub const ALL: [Self; 6] = [
+        Self::Solid,
+        Self::Transparent,
+        Self::Blur,
+        Self::Acrylic,
+        Self::Mica,
+        Self::Vibrancy,
+    ];
+
+    /// Stable lowercase token used in configuration and settings UI.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Solid => "solid",
+            Self::Transparent => "transparent",
+            Self::Blur => "blur",
+            Self::Acrylic => "acrylic",
+            Self::Mica => "mica",
+            Self::Vibrancy => "vibrancy",
+        }
+    }
+}
+
+/// Fallback behavior when reduced transparency is requested.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TransparencyFallback {
+    /// Fall back to an opaque solid background.
+    #[default]
+    Solid,
+    /// Fall back to a dimmed background.
+    Dim,
+    /// Do not draw a fallback background.
+    None,
+}
+
+impl TransparencyFallback {
+    /// Every fallback in display order.
+    pub const ALL: [Self; 3] = [Self::Solid, Self::Dim, Self::None];
+
+    /// Stable lowercase token used in configuration and settings UI.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Solid => "solid",
+            Self::Dim => "dim",
+            Self::None => "none",
+        }
+    }
+}
+
+/// Transparency policy (`[ui.window.transparency]`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct TransparencyConfig {
+    /// Honor the platform reduced-transparency preference.
+    pub respect_reduced_transparency: bool,
+    /// Fallback applied when transparency is reduced.
+    pub fallback: TransparencyFallback,
+    /// Optional preferred background mode override.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub prefer: Option<BackgroundMode>,
+}
+
+impl Default for TransparencyConfig {
+    fn default() -> Self {
+        Self {
+            respect_reduced_transparency: true,
+            fallback: TransparencyFallback::Solid,
+            prefer: None,
+        }
+    }
+}
+
+/// Window appearance settings (`[ui.window]`).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct WindowAppearanceConfig {
+    /// Background compositing mode.
+    pub background: BackgroundMode,
+    /// Background layer opacity (`0.0..=1.0`).
+    pub opacity: f32,
+    /// Enable backdrop blur.
+    pub blur: bool,
+    /// Whether cell background cells are transparent.
+    pub transparent_cells: bool,
+    /// Transparency policy and fallback behavior.
+    pub transparency: TransparencyConfig,
+}
+
+impl Default for WindowAppearanceConfig {
+    fn default() -> Self {
+        Self {
+            background: BackgroundMode::Solid,
+            opacity: 1.0,
+            blur: false,
+            transparent_cells: false,
+            transparency: TransparencyConfig::default(),
+        }
+    }
+}
+
+/// Terminal rendering glyph capability toggles (`[ui.rendering]`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct RenderingConfig {
+    /// Prefer font glyphs over geometric sprites for box/block/braille ranges.
+    pub prefer_font: bool,
+    /// Render Unicode box-drawing characters.
+    pub box_drawing: bool,
+    /// Render Unicode block elements.
+    pub block_elements: bool,
+    /// Render Braille patterns.
+    pub braille: bool,
+}
+
+impl Default for RenderingConfig {
+    fn default() -> Self {
+        Self {
+            prefer_font: false,
+            box_drawing: true,
+            block_elements: true,
+            braille: true,
         }
     }
 }
 
 /// UI chrome dimensions and module/scrollbar preferences (`[ui]`).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct UiConfig {
     /// Tab strip height; 0 hides the strip visually.
@@ -164,6 +372,10 @@ pub struct UiConfig {
     pub scrollbar: ScrollbarConfig,
     /// Tab strip typography and padding (`[ui.tabs]`).
     pub tabs: TabsConfig,
+    /// Window background and transparency appearance (`[ui.window]`).
+    pub window: WindowAppearanceConfig,
+    /// Terminal glyph rendering toggles (`[ui.rendering]`).
+    pub rendering: RenderingConfig,
 }
 
 impl Default for UiConfig {
@@ -180,6 +392,8 @@ impl Default for UiConfig {
             modules: ModuleConfig::default(),
             scrollbar: ScrollbarConfig::default(),
             tabs: TabsConfig::default(),
+            window: WindowAppearanceConfig::default(),
+            rendering: RenderingConfig::default(),
         }
     }
 }
