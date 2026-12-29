@@ -9,34 +9,85 @@ use super::selection::SelectionSource;
 
 /// Borrowed kernel screen view used to extract selected text.
 #[derive(Clone, Copy)]
-pub struct ScreenSource<'a>(&'a Screen);
+pub struct ScreenSource<'a> {
+    screen: &'a Screen,
+    offset: usize,
+}
 
 impl<'a> ScreenSource<'a> {
     /// Wraps a kernel screen for selection queries.
     #[must_use]
     pub const fn new(screen: &'a Screen) -> Self {
-        Self(screen)
+        Self { screen, offset: 0 }
+    }
+
+    /// Wraps the same visible rows as the renderer, including scrollback.
+    #[must_use]
+    pub fn with_offset(screen: &'a Screen, offset: usize) -> Self {
+        let offset = if screen.alt_active() {
+            0
+        } else {
+            offset.min(screen.scrollback_len())
+        };
+        Self { screen, offset }
+    }
+
+    fn history_row(&self, row: usize) -> Option<usize> {
+        (row < self.offset).then(|| self.screen.scrollback_len() - self.offset + row)
+    }
+
+    pub(crate) fn cell(&self, pos: CellPos) -> Option<&Cell> {
+        let size = self.screen.size();
+        if pos.row >= size.rows || pos.col >= size.cols {
+            return None;
+        }
+        if let Some(row) = self.history_row(pos.row) {
+            self.screen.scrollback_cell(row, pos.col)
+        } else {
+            self.screen
+                .cell(CellPos::new(pos.row - self.offset, pos.col))
+        }
     }
 
     /// Returns the underlying kernel screen.
     #[must_use]
     pub const fn screen(self) -> &'a Screen {
-        self.0
+        self.screen
     }
 }
 
 impl SelectionSource for ScreenSource<'_> {
     fn size(&self) -> CellSize {
-        self.0.size()
+        self.screen.size()
     }
 
     fn cell_text(&self, pos: CellPos) -> Option<&str> {
-        self.0.text_at(pos)
+        let size = self.screen.size();
+        if pos.row >= size.rows || pos.col >= size.cols {
+            return None;
+        }
+        if let Some(row) = self.history_row(pos.row) {
+            self.screen.scrollback_text_at(row, pos.col)
+        } else {
+            self.screen
+                .text_at(CellPos::new(pos.row - self.offset, pos.col))
+        }
+    }
+
+    fn row_wrapped(&self, row: usize) -> bool {
+        if row >= self.screen.size().rows {
+            return false;
+        }
+        if let Some(row) = self.history_row(row) {
+            self.screen.scrollback_row_wrapped(row)
+        } else {
+            self.screen.row_wrapped(row - self.offset)
+        }
     }
 
     fn is_continuation(&self, pos: CellPos) -> bool {
         matches!(
-            self.0.cell(pos).map(Cell::width),
+            self.cell(pos).map(Cell::width),
             Some(CellWidth::Continuation)
         )
     }
@@ -91,5 +142,48 @@ mod tests {
         selection.update(CellPos::new(1, 2));
         selection.finish();
         assert_eq!(selection.text(&source).as_deref(), Some("lo\nwor"));
+    }
+
+    #[test]
+    fn history_and_live_rows_share_renderer_coordinates() {
+        let terminal = terminal(8, 2, "first\r\nsecond\r\nthird");
+        let source = ScreenSource::with_offset(terminal.screen(), 1);
+        assert_eq!(source.cell_text(CellPos::new(0, 0)), Some("f"));
+        assert_eq!(source.cell_text(CellPos::new(1, 0)), Some("s"));
+        assert_eq!(source.cell_text(CellPos::new(2, 0)), None);
+        let mut selected = Selection::new();
+        selected.begin(CellPos::new(0, 0));
+        selected.update(CellPos::new(1, 5));
+        selected.finish();
+        assert_eq!(selected.text(&source).as_deref(), Some("first\nsecond"));
+    }
+
+    #[test]
+    fn copy_joins_soft_wraps_and_expands_wide_endpoints() {
+        let wrapped = terminal(4, 3, "abcdef");
+        let source = ScreenSource::new(wrapped.screen());
+        let mut selected = Selection::new();
+        selected.begin(CellPos::new(0, 2));
+        selected.update(CellPos::new(1, 1));
+        selected.finish();
+        assert_eq!(selected.text(&source).as_deref(), Some("cdef"));
+
+        let wide = terminal(4, 1, "a界b");
+        let source = ScreenSource::new(wide.screen());
+        selected.begin(CellPos::new(0, 2));
+        selected.finish();
+        assert_eq!(selected.text(&source).as_deref(), Some("界"));
+        assert_eq!(
+            selected.expanded(&source).normalized(),
+            Some((CellPos::new(0, 1), CellPos::new(0, 2)))
+        );
+    }
+
+    #[test]
+    fn alternate_screen_never_exposes_primary_history() {
+        let mut terminal = terminal(8, 2, "first\r\nsecond\r\nthird");
+        terminal.feed_str("\x1b[?1049hALT");
+        let source = ScreenSource::with_offset(terminal.screen(), usize::MAX);
+        assert_eq!(source.cell_text(CellPos::new(0, 0)), Some("A"));
     }
 }

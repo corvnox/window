@@ -157,7 +157,7 @@ impl AppState {
     }
 
     fn select_screen(&mut self) -> Result<(), WindowError> {
-        self.reset_active_scroll();
+        self.cancel_scrollbar_drag();
         let (rows, cols) = {
             let tab = self.active_tab();
             let active = tab.layout.active();

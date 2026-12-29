@@ -25,6 +25,12 @@ pub trait SelectionSource {
     /// Leading text at `pos`, or `None` for a blank or out-of-bounds cell.
     fn cell_text(&self, pos: CellPos) -> Option<&str>;
 
+    /// Whether the row continues on the next visual row (soft wrap).
+    fn row_wrapped(&self, row: usize) -> bool {
+        let _ = row;
+        false
+    }
+
     /// Whether `pos` is the trailing continuation cell of a wide glyph.
     fn is_continuation(&self, pos: CellPos) -> bool {
         let _ = pos;
@@ -142,15 +148,36 @@ impl Selection {
         self.focus = Some(clamp(focus));
     }
 
+    /// Expands endpoints to cover both cells of any selected wide glyph.
+    #[must_use]
+    pub fn expanded<S: SelectionSource + ?Sized>(&self, source: &S) -> Self {
+        let mut result = *self;
+        let size = source.size();
+        result.clamp(size.cols, size.rows);
+        if let Some((mut start, mut end)) = result.normalized() {
+            while start.col > 0 && source.is_continuation(start) {
+                start.col -= 1;
+            }
+            while end.col + 1 < size.cols
+                && source.is_continuation(CellPos::new(end.row, end.col + 1))
+            {
+                end.col += 1;
+            }
+            result.anchor = Some(start);
+            result.focus = Some(end);
+        }
+        result
+    }
+
     /// Extracts selected text from `source`.
     ///
-    /// Rows are joined with `\n`, spaces stand in for blank cells, wide-glyph
-    /// continuation cells are skipped, and trailing blanks are trimmed per
-    /// row. The range is clipped to the source grid (including selections that
+    /// Hard line breaks become `\n`; soft wraps are joined. Blank cells become
+    /// spaces, wide-glyph continuation cells are skipped, and trailing blanks
+    /// are trimmed per row. The range is clipped to the source grid (including selections that
     /// extend past the bottom); `None` means no selected cells are in bounds.
     #[must_use]
     pub fn text<S: SelectionSource + ?Sized>(&self, source: &S) -> Option<String> {
-        let (start, end) = self.normalized()?;
+        let (start, end) = self.expanded(source).normalized()?;
         let size = source.size();
         if size.cols == 0 || size.rows == 0 {
             return None;
@@ -168,23 +195,31 @@ impl Selection {
         };
         let mut output = String::new();
         for row in start.row..=end.row {
-            if row > start.row {
+            if row > start.row && !source.row_wrapped(row - 1) {
                 output.push('\n');
             }
             let first_col = if row == start.row { start.col } else { 0 };
             let last_col = if row == end.row { end.col } else { max_col };
             let mut line = String::new();
+            let mut content_end = 0;
             for col in first_col..=last_col {
                 let pos = CellPos::new(row, col);
                 if source.is_continuation(pos) {
                     continue;
                 }
                 match source.cell_text(pos) {
-                    Some(text) => line.push_str(text),
+                    Some(text) => {
+                        line.push_str(text);
+                        content_end = line.len();
+                    }
                     None => line.push(' '),
                 }
             }
-            output.push_str(line.trim_end());
+            if row < end.row && source.row_wrapped(row) {
+                output.push_str(&line[..content_end]);
+            } else {
+                output.push_str(line.trim_end());
+            }
         }
         Some(output)
     }
@@ -319,9 +354,10 @@ mod tests {
         selection.begin(CellPos::new(0, 0));
         selection.update(CellPos::new(0, 3));
         assert_eq!(selection.text(&wide).as_deref(), Some("a界b"));
+        // Beginning on a continuation must include the complete wide glyph.
         selection.begin(CellPos::new(0, 2));
         selection.update(CellPos::new(0, 3));
-        assert_eq!(selection.text(&wide).as_deref(), Some("b"));
+        assert_eq!(selection.text(&wide).as_deref(), Some("界b"));
     }
 
     #[test]
