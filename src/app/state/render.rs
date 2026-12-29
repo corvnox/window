@@ -12,7 +12,7 @@ use crate::error::WindowError;
 use crate::gpu::{FrameLayer, FrameView, ViewId};
 use crate::panes::{PaneId, Rect};
 use crate::session_bridge::SessionBridge;
-use crate::ui::{Selection, SelectionColors, paint_selection};
+use crate::ui::{ScreenSource, Selection, SelectionColors, paint_selection};
 
 use super::graphics::image_layers;
 use super::ids::*;
@@ -41,7 +41,11 @@ impl AppState {
             (
                 active_id,
                 tab.layout.visible_rects(content.width, content.height),
-                tab.selection_for(active_id),
+                if self.history_search.is_some() {
+                    self.search_highlight
+                } else {
+                    tab.selection_for(active_id)
+                },
             )
         };
         let mut panes = Vec::with_capacity(rects.len());
@@ -198,7 +202,9 @@ impl AppState {
                     let offset = *offset;
                     let terminal = session.pane().terminal();
                     let view = KernelView::from_terminal(terminal).with_scroll_offset(offset);
-                    let paint = id == active_id && has_selection && offset == 0;
+                    let paint = id == active_id && has_selection;
+                    let selection =
+                        selection.expanded(&ScreenSource::with_offset(terminal.screen(), offset));
                     let layers = layers.as_slice();
                     handles.push(scope.spawn(move || -> Result<(PaneId, Surface), String> {
                         let mut surface = renderer
@@ -250,7 +256,9 @@ impl AppState {
                     None => renderer.render_frame(&view, theme, &layers),
                 }
                 .map_err(|error| WindowError::Render(error.to_string()))?;
-                if *id == active_id && has_selection && offset == 0 {
+                if *id == active_id && has_selection {
+                    let selection = selection
+                        .expanded(&ScreenSource::with_offset(session.pane().screen(), offset));
                     let _ = paint_selection(&mut surface, metrics, &selection, selection_colors);
                 }
                 results.push((*id, surface));

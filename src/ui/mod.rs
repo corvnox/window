@@ -17,6 +17,7 @@ mod indicator;
 mod menu;
 mod screen_source;
 mod scrollbar;
+pub(crate) mod search;
 mod selection;
 mod tab_color;
 mod tabs;

@@ -25,7 +25,7 @@ impl AppState {
     /// Whether the palette, settings or paste-confirmation modal is open.
     #[must_use]
     pub fn overlay_open(&self) -> bool {
-        self.overlays.is_open()
+        self.overlays.is_open() || self.history_search.is_some()
     }
 
     /// Routes a logical key to the open overlay.

@@ -96,3 +96,29 @@ cargo test
 `winit 0.30`, `wgpu 31`, `pollster`, `arboard`, `serde`, `toml`, and local staging crates `corvnox-session`, `corvnox-platform`, `corvnox-input`, `corvnox-render`, `corvnox-graphics`, `corvnox-skins`, `fonts`, `corvnox-kernel`, `corvnox-types`. Unit tests cover config (including `[ui.window]`, `[ui.rendering]`, `[ui.tabs]`, `[effects]`), UI chrome/menu/titlebar/tab-button geometry, app state (cursor trail, tab-button clicks), GPU/compositor/material helpers, effects pipeline/loader/scheduler/runtime, graphics and clipboard/OSC 52 policy; `--smoke` exercises window + GPU compositor/presenter + PTY + renderer end to end.
 ## Documentation and license
 Bilingual docs: [`docs/README.md`](docs/README.md), [English](docs/en/00-index.md), [Español](docs/es/00-index.md). Code: GPL-3.0-or-later (`LICENSE`, `NOTICE`). Docs: CC-BY-SA-4.0 unless stated otherwise; code snippets inherit GPL-3.0-or-later.
+
+## History search
+**Find...** in the right-click menu, `Ctrl+Shift+F` or **Find History** in the
+command palette opens local
+case-sensitive search in the active pane. Type a query and press Enter to
+find the newest result; Enter/Up or Prev moves older, Shift+Enter/Down or
+Next moves newer. Escape or Close closes the panel. The search joins soft
+wraps, respects hard line breaks, highlights wide glyphs, and excludes the
+alternate screen. Queries are bounded to 256 UTF-8 bytes and the latest
+2048 matches are navigable (`*` indicates older matches were omitted).
+Output or resizing invalidates coordinates; press Enter to refresh. Search
+input never goes to the PTY. Closing leaves the viewport at the last result.
+
+## Optional terminal palettes
+Named ANSI overrides under `[theme.palette]` support all 16 standard
+colors (e.g. `blue = "#8AA9FF"`, `bright_blue = "#B3C5FF"`). Unspecified
+entries retain kernel defaults. The initial foreground, background, cursor
+and ANSI colors are passed to the existing session API for each new tab,
+split or window. Live reload updates renderer/chrome tokens immediately;
+existing PTYs retain their initial ANSI palette. Restart or open a new pane
+to see new ANSI defaults. To try the optional Dex_CS profile without
+overwriting your configuration:
+
+```sh
+cargo run --release -- --config examples/dex-cs.conf
+```

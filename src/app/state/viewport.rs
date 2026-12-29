@@ -151,6 +151,7 @@ impl AppState {
         tab.wheel_remainders.remove(&active);
         if tab.scroll_offset(active) != 0 {
             tab.set_scroll_offset(active, 0);
+            tab.clear_selection();
             tab.mark_dirty(active);
             self.dirty = true;
         }

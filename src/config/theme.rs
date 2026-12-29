@@ -7,9 +7,34 @@
 //! always stores resolved `#rrggbb` tokens, so consumers never have to merge
 //! presets themselves.
 
+use std::collections::BTreeMap;
 use std::str::FromStr;
 
+use corvnox_kernel::TerminalColors;
+use corvnox_types::Rgb8;
+
 use serde::{Deserialize, Deserializer, Serialize};
+
+use super::parse_hex_color;
+
+pub(super) const ANSI_NAMES: [&str; 16] = [
+    "black",
+    "red",
+    "green",
+    "yellow",
+    "blue",
+    "magenta",
+    "cyan",
+    "white",
+    "bright_black",
+    "bright_red",
+    "bright_green",
+    "bright_yellow",
+    "bright_blue",
+    "bright_magenta",
+    "bright_cyan",
+    "bright_white",
+];
 
 /// Built-in color presets selectable with `[theme] preset = "..."`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -151,6 +176,9 @@ pub struct ThemeConfig {
     pub selection_bg: String,
     /// Selection highlight foreground (`#rrggbb`).
     pub selection_fg: String,
+    /// Optional named ANSI color overrides for new sessions.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub palette: BTreeMap<String, String>,
 }
 
 #[derive(Default, Deserialize)]
@@ -166,6 +194,7 @@ struct ThemeConfigRaw {
     focus: Option<String>,
     selection_bg: Option<String>,
     selection_fg: Option<String>,
+    palette: BTreeMap<String, String>,
 }
 
 impl ThemeConfig {
@@ -181,6 +210,24 @@ impl ThemeConfig {
             focus: values[6].to_owned(),
             selection_bg: values[7].to_owned(),
             selection_fg: values[8].to_owned(),
+            palette: BTreeMap::new(),
+        }
+    }
+
+    /// Initial colors passed to the existing session/kernel color API.
+    /// Missing ANSI overrides retain the kernel defaults.
+    #[must_use]
+    pub fn terminal_colors(&self) -> TerminalColors {
+        fn rgb(value: &str) -> Option<Rgb8> {
+            let [r, g, b] = parse_hex_color(value)?;
+            Some(Rgb8::new(r, g, b))
+        }
+        let ansi = ANSI_NAMES.map(|name| self.palette.get(name).and_then(|value| rgb(value)));
+        TerminalColors {
+            foreground: rgb(&self.foreground),
+            background: rgb(&self.background),
+            cursor: rgb(&self.cursor),
+            ansi,
         }
     }
 
@@ -227,6 +274,45 @@ impl<'de> Deserialize<'de> for ThemeConfig {
         if let Some(value) = raw.selection_fg {
             theme.selection_fg = value;
         }
+        theme.palette = raw.palette;
         Ok(theme)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use corvnox_kernel::{Terminal, TerminalConfig};
+
+    use super::*;
+    use crate::config::WindowConfig;
+
+    #[test]
+    fn named_palette_overrides_reach_kernel_and_preserve_missing_defaults() {
+        let config = WindowConfig::parse(include_str!("../../examples/dex-cs.conf")).unwrap();
+        let colors = config.theme.terminal_colors();
+        assert_eq!(colors.ansi[4], Some(Rgb8::new(0x8a, 0xa9, 0xff)));
+        assert_eq!(colors.ansi[1], None);
+        let kernel = Terminal::with_colors(TerminalConfig::new(8, 2), colors);
+        let defaults = Terminal::new(TerminalConfig::new(8, 2));
+        assert_eq!(
+            kernel.screen().palette_color(4),
+            Rgb8::new(0x8a, 0xa9, 0xff)
+        );
+        assert_eq!(
+            kernel.screen().palette_color(1),
+            defaults.screen().palette_color(1)
+        );
+        assert_eq!(kernel.screen().default_bg(), Rgb8::new(0x15, 0x15, 0x21));
+        let serialized = toml::to_string(&config).unwrap();
+        assert_eq!(
+            WindowConfig::parse(&serialized).unwrap().theme,
+            config.theme
+        );
+    }
+
+    #[test]
+    fn rejects_unknown_palette_names_and_invalid_colors() {
+        assert!(WindowConfig::parse("[theme.palette]\nunknown = \"#010203\"").is_err());
+        assert!(WindowConfig::parse("[theme.palette]\nred = \"invalid\"").is_err());
     }
 }

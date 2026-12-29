@@ -354,6 +354,13 @@ impl WindowConfig {
                 )));
             }
         }
+        for (name, value) in &self.theme.palette {
+            if !theme::ANSI_NAMES.contains(&name.as_str()) || parse_hex_color(value).is_none() {
+                return Err(ConfigError::new(format!(
+                    "theme.palette.{name} must be a named ANSI color with #rrggbb value"
+                )));
+            }
+        }
         Ok(())
     }
 }

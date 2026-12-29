@@ -151,13 +151,14 @@ impl AppState {
             ContextMenuAction::Copy => self.apply_action(Action::CopyScreen)?,
             ContextMenuAction::Paste => self.apply_action(Action::PasteClipboard)?,
             ContextMenuAction::SelectScreen => self.select_screen()?,
+            ContextMenuAction::FindHistory => self.apply_action(Action::FindHistory)?,
         }
         self.touch_activity();
         Ok(())
     }
 
     fn select_screen(&mut self) -> Result<(), WindowError> {
-        self.reset_active_scroll();
+        self.cancel_scrollbar_drag();
         let (rows, cols) = {
             let tab = self.active_tab();
             let active = tab.layout.active();

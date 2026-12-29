@@ -15,6 +15,7 @@ mod pane_frame;
 mod paste_paint;
 mod render;
 mod scrollbar;
+mod search;
 mod skin;
 mod tab_buttons;
 mod viewport;
@@ -28,6 +29,7 @@ use corvnox_graphics::GraphicsStore;
 use corvnox_input::{KeyEvent, MouseButton as TerminalButton, MouseEvent, MouseEventKind};
 use corvnox_kernel::{CoreEvent, GraphicsEvent, Screen, ShellMarkKind};
 use corvnox_render::{CellMetrics, SoftwareRenderer, Surface};
+use corvnox_types::CellPos;
 use winit::dpi::PhysicalPosition;
 use winit::window::{Fullscreen, UserAttentionType, Window};
 
@@ -168,6 +170,8 @@ pub struct AppState {
     config_path: Option<PathBuf>,
     skins: SkinRegistry,
     overlays: OverlayState,
+    history_search: Option<crate::ui::search::SearchState>,
+    search_highlight: Selection,
     titlebar_hover: Option<TitlebarButton>,
     context_menu: Option<context_menu::ContextMenuState>,
     scrollbar_drag: Option<scrollbar::ScrollbarDrag>,
@@ -253,6 +257,8 @@ impl AppState {
             config_path: None,
             skins,
             overlays: OverlayState::new(),
+            history_search: None,
+            search_highlight: Selection::new(),
             titlebar_hover: None,
             context_menu: None,
             scrollbar_drag: None,
@@ -393,6 +399,7 @@ impl AppState {
     }
 
     fn resize_all(&mut self, width: u32, height: u32) -> Result<(), WindowError> {
+        self.invalidate_search();
         self.gpu.resize(width, height);
         let metrics = self.metrics;
         let chrome = self.chrome.clone();
@@ -435,7 +442,13 @@ impl AppState {
         let (reported, changed, finished) = {
             let tab = self.active_tab_mut();
             let active = tab.layout.active();
-            let reported = tab.active_session_mut()?.send_mouse(event)?;
+            let reported = if tab.scroll_offset(active) == 0
+                || tab.active_session()?.pane().screen().alt_active()
+            {
+                tab.active_session_mut()?.send_mouse(event)?
+            } else {
+                false
+            };
             let mut changed = false;
             let mut finished = false;
             if !reported
@@ -561,7 +574,11 @@ impl AppState {
         self.menu_open = None;
         self.cancel_context_menu();
         self.cancel_scrollbar_drag();
+        if action != Action::FindHistory {
+            self.close_search();
+        }
         match action {
+            Action::FindHistory => self.toggle_search(),
             Action::Quit => self.should_exit = true,
             Action::NewTab => self.new_tab()?,
             Action::CloseTab => self.close_tab()?,
@@ -635,7 +652,12 @@ impl AppState {
     fn new_tab(&mut self) -> Result<(), WindowError> {
         let (cols, rows) = self.active_tab().active_session()?.size();
         let scrollback_lines = self.scrollback_lines;
-        let session = SessionBridge::spawn(cols, rows, scrollback_lines)?;
+        let session = SessionBridge::spawn_with_colors(
+            cols,
+            rows,
+            scrollback_lines,
+            self.config.theme.terminal_colors(),
+        )?;
         let tab_id = self.next_tab_id;
         self.next_tab_id = self.next_tab_id.saturating_add(1);
         self.tabs.push(Tab::new(
@@ -667,6 +689,7 @@ impl AppState {
         let metrics = self.metrics;
         let chrome = self.chrome.clone();
         let scrollback_lines = self.scrollback_lines;
+        let colors = self.config.theme.terminal_colors();
         let content = chrome.content_rect(size.width, size.height);
         let tab = self.active_tab_mut();
         let active = tab.layout.active();
@@ -687,7 +710,7 @@ impl AppState {
             .ok_or_else(|| WindowError::Session("new pane missing from layout".to_owned()))?;
         let inner = chrome.pane_inner_rect(rect, true);
         let (cols, rows) = grid_for(metrics, inner.width, inner.height);
-        let session = SessionBridge::spawn(cols, rows, scrollback_lines)?;
+        let session = SessionBridge::spawn_with_colors(cols, rows, scrollback_lines, colors)?;
         tab.sessions.insert(new_id, session);
         tab.graphics.insert(new_id, new_store());
         for (id, rect) in rects {
@@ -743,7 +766,7 @@ impl AppState {
         let active = tab.layout.active();
         let screen = tab.active_session()?.pane().screen();
         let selection = tab.selection_for(active);
-        let text = copy_source_text(&selection, screen);
+        let text = copy_source_text(&selection, screen, tab.scroll_offset(active));
         self.clipboard
             .copy_text(&text)
             .map_err(|error| WindowError::Io(error.to_string()))
@@ -792,6 +815,8 @@ impl AppState {
         let mut exited_single = false;
         let mut changed = false;
         let mut title_changed = false;
+        let mut search_changed = false;
+        let active_index = self.active;
         let mut effect_events: Vec<crate::effects::Event> = Vec::new();
         let clipboard_config = self.config.clipboard;
         let cell_width = self.metrics.cell_width();
@@ -800,13 +825,23 @@ impl AppState {
             let tabs = &mut self.tabs;
             let clipboard = &mut self.clipboard;
             let window = &self.window;
-            for tab in tabs {
+            for (index, tab) in tabs.iter_mut().enumerate() {
+                let active_pane = tab.layout.active();
                 let single_pane = tab.sessions.len() == 1;
                 for store in tab.graphics.values_mut() {
                     store.set_cell_size(cell_width, cell_height);
                 }
                 for (id, session) in tab.sessions.iter_mut() {
                     let report = session.pump()?;
+                    search_changed |=
+                        index == active_index && *id == active_pane && report.output_bytes > 0;
+                    if report.output_bytes > 0
+                        && tab.selection_pane == *id
+                        && tab.selection.normalized().is_some()
+                    {
+                        tab.selection.clear();
+                        tab.dirty_panes.insert(*id);
+                    }
                     if report.output_bytes > 0
                         || report.replies_queued > 0
                         || report.input_bytes_written > 0
@@ -900,6 +935,9 @@ impl AppState {
                 }
             }
         }
+        if search_changed {
+            self.invalidate_search();
+        }
         if title_changed {
             self.refresh_title();
         }
@@ -990,6 +1028,7 @@ fn resize_tab(
     width: u32,
     height: u32,
 ) -> Result<(), WindowError> {
+    tab.clear_selection();
     let active = tab.layout.active();
     for (id, rect) in tab.layout.rects(width, height) {
         let inner = chrome.pane_inner_rect(rect, id == active);
@@ -1025,30 +1064,25 @@ fn selection_transition(
     }
 }
 
-fn copy_source_text(selection: &Selection, screen: &Screen) -> String {
-    let source = ScreenSource::new(screen);
-    selection
-        .text(&source)
-        .unwrap_or_else(|| screen_text(screen))
-}
-
-fn screen_text(screen: &Screen) -> String {
-    let mut text = String::new();
-    for row in 0..screen.size().rows {
-        if row > 0 {
-            text.push('\n');
+fn copy_source_text(selection: &Selection, screen: &Screen, offset: usize) -> String {
+    let source = ScreenSource::with_offset(screen, offset);
+    selection.text(&source).unwrap_or_else(|| {
+        let size = screen.size();
+        if size.rows == 0 || size.cols == 0 {
+            return String::new();
         }
-        text.push_str(screen.row_text(row).trim_end());
-    }
-    text
+        let mut visible = Selection::new();
+        visible.begin(CellPos::new(0, 0));
+        visible.update(CellPos::new(size.rows - 1, size.cols - 1));
+        visible.finish();
+        visible.text(&source).unwrap_or_default()
+    })
 }
 
 #[cfg(test)]
 mod tests {
-    use corvnox_kernel::{Terminal, TerminalConfig};
-    use corvnox_types::CellPos;
-
     use super::*;
+    use corvnox_kernel::{Terminal, TerminalConfig};
 
     fn mouse(kind: MouseEventKind, button: TerminalButton) -> MouseEvent {
         MouseEvent::new(
@@ -1094,12 +1128,29 @@ mod tests {
         let mut terminal = Terminal::new(TerminalConfig::new(12, 2));
         terminal.feed_str("hello world");
         let screen = terminal.screen();
-        assert_eq!(copy_source_text(&Selection::new(), screen), "hello world\n");
+        assert_eq!(
+            copy_source_text(&Selection::new(), screen, 0),
+            "hello world\n"
+        );
         let mut selection = Selection::new();
         selection.begin(CellPos::new(0, 6));
         selection.update(CellPos::new(0, 10));
         selection.finish();
-        assert_eq!(copy_source_text(&selection, screen), "world");
+        assert_eq!(copy_source_text(&selection, screen, 0), "world");
+    }
+
+    #[test]
+    fn copy_without_selection_uses_visible_history_not_live_bottom() {
+        let mut terminal = Terminal::new(TerminalConfig::new(8, 2));
+        terminal.feed_str("first\r\nsecond\r\nthird");
+        assert_eq!(
+            copy_source_text(&Selection::new(), terminal.screen(), 1),
+            "first\nsecond"
+        );
+        assert_eq!(
+            copy_source_text(&Selection::new(), terminal.screen(), 0),
+            "second\nthird"
+        );
     }
 
     #[test]

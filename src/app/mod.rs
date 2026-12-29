@@ -152,15 +152,21 @@ impl ApplicationHandler for Application {
             / metrics.cell_height())
         .max(1) as u16;
         let session = match if self.options.smoke {
-            SessionBridge::spawn_command(
+            SessionBridge::spawn_command_with_colors(
                 cols,
                 rows,
                 self.config.scrollback_lines,
                 "/bin/sh",
                 &["-c", "printf 'window-smoke\\n'; sleep 2"],
+                self.config.theme.terminal_colors(),
             )
         } else {
-            SessionBridge::spawn(cols, rows, self.config.scrollback_lines)
+            SessionBridge::spawn_with_colors(
+                cols,
+                rows,
+                self.config.scrollback_lines,
+                self.config.theme.terminal_colors(),
+            )
         } {
             Ok(session) => session,
             Err(error) => {
@@ -246,10 +252,23 @@ impl ApplicationHandler for Application {
                     state.close_menu();
                     return;
                 }
+                if state.search_open() {
+                    if let Err(error) = state.handle_search_key(
+                        &event.logical_key,
+                        event.text.as_deref(),
+                        self.modifiers,
+                    ) {
+                        self.fail(event_loop, error);
+                    }
+                    return;
+                }
                 if state.overlay_open() {
                     if let Some(action) =
                         resolve(&event.logical_key, event.physical_key, self.modifiers)
-                        && matches!(action, Action::TogglePalette | Action::OpenSettings)
+                        && matches!(
+                            action,
+                            Action::TogglePalette | Action::OpenSettings | Action::FindHistory
+                        )
                     {
                         if let Err(error) = state.apply_action(action) {
                             self.fail(event_loop, error);
@@ -284,6 +303,10 @@ impl ApplicationHandler for Application {
                 }
             }
             WindowEvent::Ime(Ime::Commit(text)) => {
+                if state.search_open() {
+                    state.search_append(&text);
+                    return;
+                }
                 if state.overlay_open() {
                     return;
                 }
@@ -330,6 +353,12 @@ impl ApplicationHandler for Application {
                 button,
                 ..
             } => {
+                if state.search_open() {
+                    if let Err(error) = state.handle_search_mouse(button, button_state) {
+                        self.fail(event_loop, error);
+                    }
+                    return;
+                }
                 if state.overlay_open() {
                     return;
                 }
