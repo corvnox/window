@@ -300,6 +300,7 @@ mod tests {
         ClipboardConfig {
             osc52_write: true,
             osc52_read: false,
+            ..ClipboardConfig::default()
         }
     }
 
@@ -307,6 +308,7 @@ mod tests {
         ClipboardConfig {
             osc52_write: false,
             osc52_read: true,
+            ..ClipboardConfig::default()
         }
     }
 

@@ -76,7 +76,7 @@ English | [Español](../es/01-specification.md)
   explicit empty selection when `osc52_read = true`.
 - Paste protection runs before the PTY regardless of bracketed paste: CR/LF,
   control characters or payloads over 256 KiB require confirmation; safe
-  single-line text pastes directly. Hyperlinks are validated (http/https/mailto)
+  single-line text pastes directly; right click opens Copy/Paste/Select screen (or pastes directly with `right_click_paste`) and `copy_on_select` copies finished drags. Hyperlinks are validated (http/https/mailto)
   and stored bounded without auto-open.
 - Titles/labels/notifications/cwd/hyperlinks are sanitized and capped on the
   host side; bell requests user attention; notifications stay in status/a11y,
@@ -92,4 +92,4 @@ English | [Español](../es/01-specification.md)
 
 ## Current Linux scope
 
-Tabs, splits, focus borders, TOML config/theme with live reload, `--config` and settings persistence, clipboard policy, paste protection, kernel events, built-in/disk custom skins, image pipeline, DPI, mouse/wheel, zoom, fullscreen, shortcuts, palette, settings, titlebar modes, best-effort opacity, local font engine (bitmap fallback) and accessibility model are wired. Pending: real AT-SPI adapter, fd idle PTY wake, macOS/Windows backends, packaging, animation scheduling and startup bench.
+Tabs, splits, focus borders, TOML config/theme with live reload, `--config` and settings persistence, clipboard policy, paste protection, kernel events, built-in/disk custom skins, image pipeline, DPI, mouse/wheel, scrollbar, context menu, zoom, fullscreen, shortcuts, palette, settings, titlebar modes, best-effort opacity, local font engine (bitmap fallback) and accessibility model are wired. Pending: real AT-SPI adapter, fd idle PTY wake, macOS/Windows backends, packaging, animation scheduling and startup bench.

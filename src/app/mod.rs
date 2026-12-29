@@ -15,14 +15,12 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::ModifiersState;
 use winit::window::{Window, WindowId};
 
-use corvnox_input::MouseButton as TerminalButton;
-
 use crate::config::{self, ConfigReloader, ConfigWatcher, ReloadEvent, TitlebarMode, WindowConfig};
 use crate::error::WindowError;
 use crate::gpu::GpuPresenter;
 use crate::input::{
     Action, MouseGrid, map_cursor_moved, map_key_event, map_mouse_input, map_mouse_wheel,
-    overlay_key, resolve,
+    overlay_key, resolve, vertical_wheel_lines,
 };
 use crate::session_bridge::SessionBridge;
 use crate::ui::ChromeGeometry;
@@ -218,6 +216,16 @@ impl ApplicationHandler for Application {
                 if event.state != ElementState::Pressed {
                     return;
                 }
+                if state.context_menu_open() {
+                    if matches!(
+                        &event.logical_key,
+                        winit::keyboard::Key::Named(winit::keyboard::NamedKey::Escape)
+                    ) {
+                        state.close_context_menu();
+                        return;
+                    }
+                    state.close_context_menu();
+                }
                 if state.menu_is_open()
                     && matches!(
                         &event.logical_key,
@@ -268,6 +276,7 @@ impl ApplicationHandler for Application {
                 if state.overlay_open() {
                     return;
                 }
+                state.close_context_menu();
                 if let Err(error) = state.send_ime_commit(&text) {
                     self.fail(event_loop, error);
                 }
@@ -279,6 +288,12 @@ impl ApplicationHandler for Application {
             }
             WindowEvent::CursorMoved { position, .. } => {
                 state.set_cursor(position);
+                if state.update_context_menu_hover(position) {
+                    return;
+                }
+                if state.drag_scrollbar(position) {
+                    return;
+                }
                 if state.menu_is_open() {
                     state.dirty = true;
                     return;
@@ -306,6 +321,16 @@ impl ApplicationHandler for Application {
                 if state.overlay_open() {
                     return;
                 }
+                if state.context_menu_open() {
+                    match state.handle_context_menu_mouse(button, button_state) {
+                        Ok(true) => return,
+                        Ok(false) => {}
+                        Err(error) => {
+                            self.fail(event_loop, error);
+                            return;
+                        }
+                    }
+                }
                 match state.handle_menu_mouse(button, button_state) {
                     Ok(true) => return,
                     Ok(false) => {}
@@ -316,6 +341,17 @@ impl ApplicationHandler for Application {
                 }
                 if state.handle_titlebar_mouse(button, button_state) {
                     return;
+                }
+                if state.handle_scrollbar_mouse(button, button_state) {
+                    return;
+                }
+                match state.handle_context_menu_mouse(button, button_state) {
+                    Ok(true) => return,
+                    Ok(false) => {}
+                    Err(error) => {
+                        self.fail(event_loop, error);
+                        return;
+                    }
                 }
                 let position = state.cursor();
                 let local = pane_local_position(state, position);
@@ -330,6 +366,10 @@ impl ApplicationHandler for Application {
             }
             WindowEvent::MouseWheel { delta, .. } => {
                 let position = state.cursor();
+                if state.context_menu_open() {
+                    state.close_context_menu();
+                    return;
+                }
                 if state.overlay_open()
                     || state.titlebar_contains(position)
                     || state.menu_bar_contains(position)
@@ -338,18 +378,9 @@ impl ApplicationHandler for Application {
                 }
                 let local = pane_local_position(state, position);
                 let inside = pointer_in_active_pane(state, position);
-                let grid = mouse_grid(state);
-                let events = map_mouse_wheel(delta, self.modifiers, local, grid);
-                let up = events
-                    .iter()
-                    .filter(|event| event.button == TerminalButton::WheelUp)
-                    .count() as i32;
-                let down = events
-                    .iter()
-                    .filter(|event| event.button == TerminalButton::WheelDown)
-                    .count() as i32;
-                if up + down > 0 {
-                    match state.scroll_viewport(up - down) {
+                let lines = vertical_wheel_lines(&delta);
+                if lines != 0.0 && lines.is_finite() {
+                    match state.scroll_viewport_delta(lines) {
                         Ok(true) => return,
                         Ok(false) => {}
                         Err(error) => {
@@ -358,6 +389,8 @@ impl ApplicationHandler for Application {
                         }
                     }
                 }
+                let grid = mouse_grid(state);
+                let events = map_mouse_wheel(delta, self.modifiers, local, grid);
                 for event in events {
                     if let Err(error) = state.route_mouse(&event, inside) {
                         self.fail(event_loop, error);

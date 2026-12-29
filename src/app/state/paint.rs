@@ -14,9 +14,10 @@ use corvnox_skins::{AccentPosition, ControlStyle, SkinDefinition, TabStyle};
 
 use crate::panes::Rect;
 use crate::ui::{
-    Canvas, ChromeGeometry, Color, DropdownLayout, HeadingLayout, MenuGroup, PaletteState,
-    SettingsState, TitlebarButton, TitlebarGeometry, UiFont, UiTheme, dropdown_layout,
-    entries_for_group, heading_layout, indicator_metrics, menu_groups, paint_active_indicator,
+    Canvas, ChromeGeometry, Color, ContextMenuColors, DropdownLayout, HeadingLayout, MenuGroup,
+    PaletteState, SettingsState, TitlebarButton, TitlebarGeometry, UiFont, UiTheme,
+    dropdown_layout, entries_for_group, heading_layout, indicator_metrics, menu_groups,
+    paint_active_indicator,
 };
 
 use super::AppState;
@@ -147,6 +148,14 @@ impl AppState {
             value.hash(&mut hasher);
         }
         self.titlebar_hover.hash(&mut hasher);
+        self.context_menu.is_some().hash(&mut hasher);
+        if let Some(menu) = self.context_menu {
+            menu.anchor.x.to_bits().hash(&mut hasher);
+            menu.anchor.y.to_bits().hash(&mut hasher);
+            menu.hovered.hash(&mut hasher);
+        }
+        self.active_scrollbar().hash(&mut hasher);
+        self.scrollbar_dragging().hash(&mut hasher);
         self.menu_open.hash(&mut hasher);
         if self.menu_open.is_some() {
             self.cursor.x.to_bits().hash(&mut hasher);
@@ -182,6 +191,10 @@ impl AppState {
         let active = self.active;
         let scale = self.scale as f32;
         let base_bg = Color::from_rgb(theme.background);
+        let context_menu = self.context_menu_model();
+        let context_menu_hover = self.context_menu.and_then(|state| state.hovered);
+        let scrollbar = self.active_scrollbar();
+        let scrollbar_dragging = self.scrollbar_dragging();
         let tab_titles: Vec<String> = self.tabs.iter().map(|tab| tab.title.clone()).collect();
         let tab_pane_counts: Vec<usize> = self.tabs.iter().map(|tab| tab.sessions.len()).collect();
         let modules: Vec<&'static str> = self
@@ -215,6 +228,9 @@ impl AppState {
 
         let mut canvas = Canvas::new(width, height);
         paint_panes(&mut canvas, &colors, panes, scale, base_bg, &chrome);
+        if let Some(scrollbar) = scrollbar {
+            scrollbar.paint(&mut canvas, base_bg, colors.accent, scrollbar_dragging);
+        }
 
         let menu_rect = chrome.menu_bar_rect(width, height);
         let mut menu_groups_list: Vec<&'static MenuGroup> = Vec::new();
@@ -377,6 +393,23 @@ impl AppState {
                 height,
                 &paste,
                 scale,
+            );
+        }
+        if let Some(context_menu) = context_menu {
+            let menu_colors = ContextMenuColors {
+                panel: colors.panel,
+                foreground: colors.fg,
+                muted: colors.muted,
+                accent: colors.accent,
+                shadow: colors.shadow,
+                border: colors.hairline,
+            };
+            context_menu.paint(
+                &mut canvas,
+                &mut self.ui_small,
+                menu_colors,
+                self.scale,
+                context_menu_hover,
             );
         }
         canvas

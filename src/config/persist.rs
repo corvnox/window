@@ -138,6 +138,8 @@ mod tests {
             clipboard: crate::config::ClipboardConfig {
                 osc52_write: true,
                 osc52_read: false,
+                copy_on_select: true,
+                right_click_paste: true,
             },
             ..WindowConfig::default()
         }
