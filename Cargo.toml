@@ -1,0 +1,47 @@
+[package]
+name = "window"
+description = "Desktop GUI host for Corvnox Terminal"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+license = "GPL-3.0-or-later"
+repository = "https://github.com/corvnox/window"
+
+[lib]
+name = "window"
+path = "src/lib.rs"
+
+[[bin]]
+name = "window"
+path = "src/main.rs"
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+
+[dependencies]
+winit = { version = "0.30.13", features = ["rwh_06"] }
+wgpu = "31.0.1"
+pollster = "0.4"
+arboard = "3"
+serde = { version = "1", features = ["derive"] }
+toml = "1"
+corvnox-session = { path = "../session" }
+corvnox-platform = { path = "../platform" }
+corvnox-input = { path = "../input" }
+corvnox-render = { path = "../render" }
+corvnox-graphics = { path = "../graphics" }
+corvnox-skins = { path = "../skins" }
+fonts = { path = "../fonts" }
+corvnox-kernel = { path = "../kernel" }
+corvnox-types = { path = "../libs/types" }
+
+[patch."https://github.com/corvnox/kernel"]
+corvnox-kernel = { path = "../kernel" }
+
+[patch."https://github.com/corvnox/libs"]
+corvnox-types = { path = "../libs/types" }
+corvnox-text = { path = "../libs/text" }
+corvnox-vt = { path = "../libs/vt" }
