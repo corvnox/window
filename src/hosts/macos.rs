@@ -34,10 +34,28 @@
 //!   not produced by Cargo, and signing/notarization are not wired or
 //!   executed by this repository.
 
+use corvnox_platform::window_material::{
+    MaterialRequest, MaterialResolution, PlatformInfo, apply_material,
+};
+use winit::window::Window;
+
 /// Human-readable platform label for diagnostics.
 #[must_use]
 pub const fn backend_label() -> &'static str {
     "macos (skeleton)"
+}
+
+/// Resolves a window material on macOS.
+///
+/// The native AppKit vibrancy backend is still pending and ignores the window
+/// handle, so a reserved handle `0` is passed and non-solid requests resolve to
+/// an honest solid fallback with a reason.
+pub fn apply_window_material(
+    _window: &Window,
+    request: MaterialRequest,
+    platform: PlatformInfo,
+) -> MaterialResolution {
+    apply_material(0, request, platform)
 }
 
 /// Planned macOS host responsibilities, exposed for diagnostics.

@@ -48,6 +48,16 @@ fn custom_titlebar_shifts_tab_strip_and_content() {
 }
 
 #[test]
+fn disabled_tabs_hide_strip_and_reclaim_content_space() {
+    let mut config = UiConfig::default();
+    config.tabs.enabled = false;
+    let chrome = ChromeGeometry::from_config(&config, TitlebarMode::Hidden, 1.0);
+    assert_eq!(chrome.tab_bar_height, 0);
+    assert_eq!(chrome.tab_bar_rect(640, 480).height, 0);
+    assert_eq!(chrome.content_rect(640, 480).y, 0);
+}
+
+#[test]
 fn hidden_mode_has_no_titlebar_but_keeps_tab_strip() {
     let chrome = ChromeGeometry::from_config(&UiConfig::default(), TitlebarMode::Hidden, 1.0);
     assert_eq!(chrome.titlebar_height, 0);

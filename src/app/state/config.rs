@@ -4,11 +4,12 @@
 
 use std::path::Path;
 
-use corvnox_render::{CellMetrics, SoftwareRenderer};
+use corvnox_render::{CellMetrics, RenderOptions, SoftwareRenderer};
 
 use crate::config::{TitlebarMode, WindowConfig};
 use crate::error::WindowError;
 use crate::fonts_bridge::WindowGlyphs;
+use crate::gpu::MaterialState;
 use crate::ui::{UiFont, UiTheme};
 
 use super::AppState;
@@ -73,6 +74,17 @@ pub(crate) fn metrics_and_glyphs(
     (metrics, None)
 }
 
+/// Maps `[ui.rendering]` glyph toggles to software renderer sprite options.
+pub(super) fn render_options(config: &WindowConfig) -> RenderOptions {
+    let rendering = config.ui.rendering;
+    RenderOptions {
+        prefer_font: rendering.prefer_font,
+        box_drawing: rendering.box_drawing,
+        block_elements: rendering.block_elements,
+        braille: rendering.braille,
+    }
+}
+
 /// Resolves explicit path, then family preference, then system discovery.
 fn load_glyphs(font: &crate::config::FontConfig, px_size: f32) -> Option<WindowGlyphs> {
     let from_path = font
@@ -94,11 +106,13 @@ fn load_glyphs(font: &crate::config::FontConfig, px_size: f32) -> Option<WindowG
 }
 
 impl AppState {
-    /// Rebuilds renderer metrics and system glyphs from the current config.
+    /// Rebuilds renderer metrics, sprite options and system glyphs from config.
     pub(super) fn rebuild_fonts(&mut self) {
         let (metrics, glyphs) = metrics_and_glyphs(&self.config, self.scale, self.zoom);
         self.metrics = metrics;
-        self.renderer = SoftwareRenderer::new(metrics);
+        let mut renderer = SoftwareRenderer::new(metrics);
+        renderer.set_options(render_options(&self.config));
+        self.renderer = renderer;
         self.glyphs = glyphs;
     }
 
@@ -112,28 +126,36 @@ impl AppState {
     /// Applies a validated configuration to the running window.
     ///
     /// Live changes cover theme tokens, chrome geometry, font metrics/system
-    /// glyphs, scrollback for new panes, the window title, titlebar mode
-    /// (best-effort `set_decorations`), and opacity (surface alpha when the
-    /// backend supports it). Window creation-time attributes such as
-    /// transparency hints and initial size cannot change without a restart:
-    /// lowering opacity on a window created opaque stays opaque until restart,
-    /// while raising it to `1.0` is always immediate. A settings modal open
-    /// against the previous config is closed so its draft cannot overwrite the
-    /// reloaded values.
+    /// glyphs, `[ui.rendering]` sprite toggles, scrollback for new panes, the
+    /// window title, titlebar mode (best-effort `set_decorations`), background
+    /// and global opacity, window material/glass/fallback and the window
+    /// creation-time transparency hint (best-effort without restart). Lowering
+    /// opacity on a window created opaque stays opaque until restart, while
+    /// raising it to `1.0` is always immediate; material fallbacks never fail
+    /// the reload. A settings modal open against the previous config is closed
+    /// so its draft cannot overwrite the reloaded values.
     pub fn apply_config(&mut self, config: WindowConfig) -> Result<(), WindowError> {
+        let effects_changed = config.effects != self.config.effects;
         let previous_mode = self.config.titlebar_mode;
         if config.titlebar_mode != previous_mode {
             self.window
                 .set_decorations(config.titlebar_mode == TitlebarMode::Native);
         }
         self.config = config.clone();
+        self.tab_color_rules = crate::ui::TabColorRules::from_config(&config.ui.tabs);
         self.scrollback_lines = config.scrollback_lines;
         self.chrome = super::skin::chrome_geometry(&config, self.scale, &self.skins);
         self.ui_theme = UiTheme::from_config(&config.theme);
         self.render_theme = self.ui_theme.render_theme();
         self.rebuild_fonts();
         self.ui_tabs = UiFont::system(f64::from(config.ui.tabs.font_size) as f32, self.scale);
+        let request = crate::gpu::material_request(&config);
+        let resolution = crate::hosts::apply_window_material(self.window.as_ref(), request);
+        let glass = crate::gpu::glass_for_config(&config, resolution);
+        self.gpu.set_background_opacity(config.ui.window.opacity);
         self.gpu.set_opacity(config.opacity);
+        self.gpu
+            .set_material_state(MaterialState::new(resolution, glass));
         if self.overlays.settings_open() {
             self.overlays.settings.close();
         }
@@ -144,6 +166,10 @@ impl AppState {
         self.invalidate_all_panes();
         let size = self.window.inner_size();
         self.resize_all(size.width, size.height)?;
+        self.gpu.apply_effects_config(&config.effects);
+        if effects_changed || !config.effects.enabled || config.effects.shaders.is_empty() {
+            self.cursor_trail.clear();
+        }
         self.dirty = true;
         Ok(())
     }
@@ -164,6 +190,12 @@ impl AppState {
     #[must_use]
     pub fn supports_transparency(&self) -> bool {
         self.gpu.supports_transparency()
+    }
+
+    /// Whether internal glass blur is active for the applied material.
+    #[must_use]
+    pub fn glass_enabled(&self) -> bool {
+        self.gpu.glass_enabled()
     }
 }
 
@@ -310,5 +342,35 @@ mod tests {
         assert!(chrome.titlebar_height > 0);
         let native = ChromeGeometry::from_config(&config.ui, TitlebarMode::Native, 1.0);
         assert_eq!(native.titlebar_height, 0);
+    }
+
+    #[test]
+    fn render_options_track_ui_rendering_toggles() {
+        let mut config = fallback_config();
+        assert_eq!(
+            render_options(&config),
+            RenderOptions {
+                prefer_font: false,
+                box_drawing: true,
+                block_elements: true,
+                braille: true,
+            }
+        );
+        config.ui.rendering.prefer_font = true;
+        config.ui.rendering.box_drawing = false;
+        config.ui.rendering.block_elements = false;
+        config.ui.rendering.braille = false;
+        assert_eq!(
+            render_options(&config),
+            RenderOptions {
+                prefer_font: true,
+                box_drawing: false,
+                block_elements: false,
+                braille: false,
+            }
+        );
+        let renderer =
+            SoftwareRenderer::with_options(CellMetrics::DEFAULT, render_options(&config));
+        assert_eq!(renderer.options(), render_options(&config));
     }
 }
