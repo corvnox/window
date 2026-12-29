@@ -12,7 +12,8 @@
 //! `titlebar_mode`, `opacity`, the deprecated `use_system_font` alias, and the
 //! `[font]` (`size`, `use_system`, `family`, `path`), `[ui]` (including `skin`
 //! and `[ui.modules]`), `[theme]` and `[clipboard]` (`osc52_write`,
-//! `osc52_read`, both default `false`) tables. User-defined declarative skins
+//! `osc52_read`, `copy_on_select`, `right_click_paste`, all default `false`)
+//! tables. User-defined declarative skins
 //! are loaded as top-level `*.toml` files from `$XDG_CONFIG_HOME/corvnox/skins`
 //! or `$HOME/.config/corvnox/skins` (see [`skin`]).
 

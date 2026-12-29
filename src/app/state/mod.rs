@@ -4,6 +4,7 @@
 
 mod a11y;
 mod config;
+mod context_menu;
 mod events;
 mod graphics;
 mod ids;
@@ -12,6 +13,7 @@ mod paint;
 mod pane_frame;
 mod paste_paint;
 mod render;
+mod scrollbar;
 mod skin;
 mod viewport;
 
@@ -57,6 +59,7 @@ struct Tab {
     surfaces: HashMap<PaneId, Surface>,
     graphics: HashMap<PaneId, GraphicsStore>,
     scrollbacks: HashMap<PaneId, usize>,
+    wheel_remainders: HashMap<PaneId, f64>,
     events: events::TabEvents,
     dirty_panes: HashSet<PaneId>,
     surfaces_dirty: bool,
@@ -80,6 +83,7 @@ impl Tab {
             surfaces: HashMap::new(),
             graphics,
             scrollbacks: HashMap::new(),
+            wheel_remainders: HashMap::new(),
             events: events::TabEvents::default(),
             dirty_panes: HashSet::new(),
             surfaces_dirty: true,
@@ -155,6 +159,8 @@ pub struct AppState {
     skins: SkinRegistry,
     overlays: OverlayState,
     titlebar_hover: Option<TitlebarButton>,
+    context_menu: Option<context_menu::ContextMenuState>,
+    scrollbar_drag: Option<scrollbar::ScrollbarDrag>,
     last_titlebar_click: Option<(Instant, PhysicalPosition<f64>)>,
     ui_font: UiFont,
     ui_small: UiFont,
@@ -230,6 +236,8 @@ impl AppState {
             skins,
             overlays: OverlayState::new(),
             titlebar_hover: None,
+            context_menu: None,
+            scrollbar_drag: None,
             last_titlebar_click: None,
             ui_font: UiFont::system(13.0, scale),
             ui_small: UiFont::system(11.0, scale),
@@ -403,11 +411,12 @@ impl AppState {
         event: &MouseEvent,
         inside_active_pane: bool,
     ) -> Result<bool, WindowError> {
-        let (reported, changed) = {
+        let (reported, changed, finished) = {
             let tab = self.active_tab_mut();
             let active = tab.layout.active();
             let reported = tab.active_session_mut()?.send_mouse(event)?;
             let mut changed = false;
+            let mut finished = false;
             if !reported
                 && let Some(transition) =
                     selection_transition(event, inside_active_pane, tab.selection.is_active())
@@ -426,6 +435,7 @@ impl AppState {
                         tab.selection.update(event.position);
                         tab.selection.finish();
                         changed = true;
+                        finished = true;
                     }
                     SelectionTransition::Clear => {
                         changed = tab.selection.normalized().is_some() || tab.selection.is_active();
@@ -436,7 +446,7 @@ impl AppState {
                     }
                 }
             }
-            (reported, changed)
+            (reported, changed, finished)
         };
         self.touch_activity();
         if changed {
@@ -448,6 +458,12 @@ impl AppState {
                 tab.mark_dirty(previous);
             }
             self.dirty = true;
+        }
+        if finished
+            && self.config.clipboard.copy_on_select
+            && let Err(error) = self.copy_screen()
+        {
+            eprintln!("window: copy-on-select failed: {error}");
         }
         Ok(reported)
     }
@@ -504,6 +520,9 @@ impl AppState {
         }
         if focused {
             self.window.request_user_attention(None);
+        } else {
+            self.cancel_context_menu();
+            self.cancel_scrollbar_drag();
         }
         self.touch_activity();
         self.dirty = true;
@@ -513,6 +532,8 @@ impl AppState {
     /// Applies a host-level action from a shortcut or the command palette.
     pub fn apply_action(&mut self, action: Action) -> Result<(), WindowError> {
         self.menu_open = None;
+        self.cancel_context_menu();
+        self.cancel_scrollbar_drag();
         match action {
             Action::Quit => self.should_exit = true,
             Action::NewTab => self.new_tab()?,
@@ -662,6 +683,7 @@ impl AppState {
             tab.surfaces.remove(&active);
             tab.graphics.remove(&active);
             tab.scrollbacks.remove(&active);
+            tab.wheel_remainders.remove(&active);
             tab.events.remove_pane(active);
             tab.dirty_panes.remove(&active);
             tab.layout

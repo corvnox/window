@@ -169,6 +169,21 @@ fn push_steps(
     }
 }
 
+/// Vertical wheel amount in logical lines: positive scrolls toward history.
+///
+/// Pixel deltas keep their fractional value so touchpad scrolling can
+/// accumulate across events; line deltas map directly.
+#[must_use]
+pub(crate) fn vertical_wheel_lines(delta: &MouseScrollDelta) -> f64 {
+    match delta {
+        MouseScrollDelta::LineDelta(_, y) if y.is_finite() => -f64::from(*y),
+        MouseScrollDelta::PixelDelta(position) if position.y.is_finite() => {
+            -position.y / WHEEL_PIXEL_STEP
+        }
+        _ => 0.0,
+    }
+}
+
 /// Maps a winit scroll delta into terminal wheel press events.
 ///
 /// Positive deltas scroll right/down and negative deltas scroll left/up.
@@ -261,6 +276,26 @@ mod tests {
         let motion = map_cursor_moved(p, empty, g);
         assert_eq!(motion.kind, MouseEventKind::Motion);
         assert_eq!(motion.button, TerminalButton::None);
+    }
+
+    #[test]
+    fn vertical_wheel_lines_preserves_fractions_and_direction() {
+        assert_eq!(
+            vertical_wheel_lines(&MouseScrollDelta::LineDelta(0.0, -2.0)),
+            2.0
+        );
+        assert_eq!(
+            vertical_wheel_lines(&MouseScrollDelta::PixelDelta(pos(0.0, 80.0))),
+            -2.0
+        );
+        assert_eq!(
+            vertical_wheel_lines(&MouseScrollDelta::PixelDelta(pos(0.0, -10.0))),
+            0.25
+        );
+        assert_eq!(
+            vertical_wheel_lines(&MouseScrollDelta::LineDelta(0.0, f32::NAN)),
+            0.0
+        );
     }
 
     #[test]

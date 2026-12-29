@@ -137,6 +137,8 @@ impl AppState {
             self.overlays.settings.close();
         }
         self.close_menu();
+        self.cancel_context_menu();
+        self.cancel_scrollbar_drag();
         self.refresh_title();
         self.invalidate_all_panes();
         let size = self.window.inner_size();

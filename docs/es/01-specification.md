@@ -72,7 +72,7 @@
   defecto, o selección vacía explícita con `osc52_read = true`.
 - La protección de pegado corre antes del PTY sea cual sea el bracketed paste:
   CR/LF, controles o más de 256 KiB requieren confirmación; texto imprimible de
-  una línea se pega directo. Los hipervínculos se validan (http/https/mailto) y
+  una línea se pega directo; clic derecho abre Copy/Paste/Select screen (o pega directo con `right_click_paste`) y `copy_on_select` copia al soltar. Los hipervínculos se validan (http/https/mailto) y
   se guardan acotados sin apertura automática.
 - Títulos/etiquetas/notificaciones/cwd/hipervínculos se sanean y acotan en el
   host; la campana pide atención; las notificaciones quedan en estado/a11y,
