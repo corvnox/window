@@ -28,7 +28,7 @@ pub use chrome::{ChromeGeometry, TITLEBAR_HEIGHT};
 pub use context_menu::{ContextMenu, ContextMenuAction, ContextMenuColors};
 pub use font::UiFont;
 pub use highlight::{SelectionColors, paint_selection};
-pub(crate) use indicator::{indicator_metrics, paint_active_indicator};
+pub(crate) use indicator::{indicator_metrics, indicator_reserve, paint_active_indicator};
 pub use menu::{
     DropdownItemLayout, DropdownLayout, HeadingLayout, MenuGroup, MenuItemRect, dropdown_layout,
     entries_for_group, heading_layout, layout_menu, menu_groups,

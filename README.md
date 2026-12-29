@@ -1,6 +1,6 @@
 # window
 Desktop GUI host for Corvnox Terminal. It owns the winit window/event loop, wgpu presentation, interchangeable UI skins/modules and host keyboard/IME/focus routing; terminal state, PTY transport and input encoding stay in `session`, `platform`, `kernel` and `input`.
-Linux is implemented: tabs, split panes with real layout and wgpu multi-view rendering (cached per-view textures/bind groups, dirty-pane uploads), modern anti-aliased RGBA chrome canvas with system sans UI font (`fonts` `system_ui`), rounded pills/cards/traffic lights, soft shadows, actionable menu headings with dropdowns, skin-driven titlebar/tabs (built-in macOS Terminal, iTerm2, kitty, PowerShell plus declarative custom skins loaded from disk), attachable/detachable titlebar/tab/actionable menu/status/sidebar modules, themed software renderer with local `fonts` engine (explicit path, family match, system discovery) and bitmap fallback, local image protocols (iTerm2 OSC 1337, Sixel, Kitty via `corvnox-graphics` quotas + `corvnox-render` `ImageLayer`, Kitty replies routed back), mouse/wheel with scrollback viewport and draggable scrollbar (wheel/track scroll history when the app is not in mouse mode; typing/input returns to the live bottom; scrollback rows render with glyphs/theme and images shift with the viewport), drag selection, clipboard copy/paste with paste protection, right-click context menu (Copy/Paste/Select screen), optional copy-on-select and right-click paste, zoom, fullscreen, IME/focus, shortcuts, TOML config, `--config <path>`, command palette (`Ctrl+Shift+P`), settings modal (`Ctrl+Shift+,`) with registry skin cycling and atomic persistence, theme presets/overrides, titlebar modes (`native`/`custom`/`hidden`), best-effort opacity, parallel dirty-pane rendering without system glyphs, kernel `CoreEvent` handling (title/cwd/bell/OSC 52/notification/progress/shell marks/hyperlinks), adaptive event-loop pacing and an accessibility tree model. macOS/Windows hosts remain skeletons (`src/hosts/{macos,windows}.rs`; packaging under `packaging/`). Pending: real AT-SPI adapter, restart-dependent transparency/decorations, animated images, fd-based idle PTY wake, macOS/Windows backends, packaging wiring and startup bench.
+Linux is implemented: tabs, split panes with real layout and wgpu multi-view rendering (cached per-view textures/bind groups, dirty-pane uploads), modern anti-aliased RGBA chrome canvas with system sans UI font (`fonts` `system_ui`), rounded pills/cards/traffic lights, soft shadows, actionable menu headings with dropdowns, skin-driven titlebar/tabs (built-in macOS Terminal, iTerm2, kitty, PowerShell plus declarative custom skins loaded from disk), attachable/detachable titlebar/tab/actionable menu/status/sidebar modules, themed software renderer with local `fonts` engine (explicit path, family match, system discovery plus automatic Nerd Font/CJK Japanese-Chinese fallback) and bitmap fallback, local image protocols (iTerm2 OSC 1337, Sixel, Kitty via `corvnox-graphics` quotas + `corvnox-render` `ImageLayer`, Kitty replies routed back), mouse/wheel with scrollback viewport and customizable scrollbar (default minimal 2 px `line` (thumb only, no visible track; optional `hidden` for wheel/touchpad-only scrolling or `bar`), theme-derived colors; wheel/track scroll history when the app is not in mouse mode; typing/input returns to the live bottom; scrollback rows render with glyphs/theme and images shift with the viewport), drag selection, clipboard copy/paste with paste protection, right-click context menu (Copy/Paste/Select screen), optional copy-on-select and right-click paste, zoom, fullscreen, IME/focus, shortcuts, TOML config, `--config <path>`, command palette (`Ctrl+Shift+P`), settings modal (`Ctrl+Shift+,`) with registry skin cycling and atomic persistence, theme presets/overrides, titlebar modes (`native`/`custom`/`hidden`), best-effort opacity, parallel dirty-pane rendering without system glyphs, kernel `CoreEvent` handling (title/cwd/bell/OSC 52/notification/progress/shell marks/hyperlinks), adaptive event-loop pacing and an accessibility tree model. macOS/Windows hosts remain skeletons (`src/hosts/{macos,windows}.rs`; packaging under `packaging/`). Pending: real AT-SPI adapter, restart-dependent transparency/decorations, animated images, fd-based idle PTY wake, macOS/Windows backends, packaging wiring and startup bench.
 
 ## Configuration
 TOML at `$XDG_CONFIG_HOME/corvnox/window.conf` or `$HOME/.config/corvnox/window.conf`, or an explicit `--config <path>` (also used by the watcher). A missing file uses defaults; unknown keys and invalid values/colors/enums/skin ids fail startup. Live reload polls every ~500 ms, applies valid changes and keeps the last good config on errors. `[font]` tries an explicit TTF/OTF/TTC `path` first, then case-insensitive `family` match, then system discovery, falling back safely; `use_system = false` keeps the bitmap font. `[clipboard]` defaults all switches to `false`:
@@ -12,6 +12,7 @@ use_system = true
 family = "JetBrains Mono"  # optional family/filename match
 path = "/usr/share/fonts/TTF/DejaVuSansMono.ttf" # TTF/OTF/TTC, wins
 [ui]
+tab_bar_height = 36       # logical px; leaves vertical room for labels and active line
 skin = "kitty"           # built-in id or custom skins/<id>.toml
 focus_ring = false       # true enables the blue active-pane focus ring (off by default)
 pane_border = 0          # 0 = no pane outline (default); 1+ draws neutral borders
@@ -20,6 +21,16 @@ menu_bar = true
 status_bar = true
 sidebar = false
 # tab_indicator = "dot"  # optional override: none | top | bottom/line | dot
+[ui.scrollbar]
+mode = "line"           # hidden (wheel/touchpad only) | line (default) | bar
+line_width = 2          # logical px for line mode (1..=16)
+bar_width = 12          # logical px for bar mode (3..=64)
+margin = 2              # logical px from pane edge (0..=64)
+min_thumb = 24          # logical px minimum thumb (4..=256)
+[ui.tabs]
+font_size = 13          # tab label font size in logical px (6..=64)
+padding_x = 14          # logical px between tabs and strip side edges (0..=128)
+padding_y = 5           # logical px between tabs and strip top/bottom edges (0..=64)
 [theme]
 preset = "berlin"        # berlin default dark | london light | dracula | solarized-dark
 [clipboard]
@@ -76,7 +87,7 @@ WAYLAND_DISPLAY=wayland-1 WINIT_UNIX_BACKEND=wayland cargo run -- --smoke
 ```sh
 cargo fmt --all -- --check
 cargo clippy --all-targets -- -D warnings
-cargo test   # 194 unit tests
+cargo test   # 198 unit tests
 ```
 `winit 0.30`, `wgpu 31`, `pollster`, `arboard`, `serde`, `toml`, and local staging crates `corvnox-session`, `corvnox-platform`, `corvnox-input`, `corvnox-render`, `corvnox-graphics`, `corvnox-skins`, `fonts`, `corvnox-kernel`, `corvnox-types`.
 

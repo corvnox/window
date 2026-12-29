@@ -12,12 +12,13 @@ use std::hash::{Hash, Hasher};
 
 use corvnox_skins::{AccentPosition, ControlStyle, SkinDefinition, TabStyle};
 
+use crate::config::TabsConfig;
 use crate::panes::Rect;
 use crate::ui::{
     Canvas, ChromeGeometry, Color, ContextMenuColors, DropdownLayout, HeadingLayout, MenuGroup,
     PaletteState, SettingsState, TitlebarButton, TitlebarGeometry, UiFont, UiTheme,
-    dropdown_layout, entries_for_group, heading_layout, indicator_metrics, menu_groups,
-    paint_active_indicator,
+    dropdown_layout, entries_for_group, heading_layout, indicator_metrics, indicator_reserve,
+    menu_groups, paint_active_indicator,
 };
 
 use super::AppState;
@@ -119,6 +120,7 @@ impl AppState {
         self.active.hash(&mut hasher);
         self.config.title.hash(&mut hasher);
         self.config.ui.tab_width.hash(&mut hasher);
+        self.config.ui.tabs.hash(&mut hasher);
         self.resolved_modules().hash(&mut hasher);
         for tab in &self.tabs {
             tab.title.hash(&mut hasher);
@@ -203,6 +205,7 @@ impl AppState {
             .map(|module| module.label())
             .collect();
         let tab_width_config = self.config.ui.tab_width;
+        let tabs_config = self.config.ui.tabs;
         let title = self.window_title();
         let hover = self.titlebar_hover;
         let menu_open = self.menu_open;
@@ -277,13 +280,14 @@ impl AppState {
                 paint_tab_bar(
                     &mut canvas,
                     &colors,
-                    &mut self.ui_font,
+                    &mut self.ui_tabs,
                     bar,
                     &skin,
                     scale,
                     &tab_titles,
                     active,
                     tab_width_config,
+                    tabs_config,
                     chrome.tab_indicator,
                 );
             }
@@ -474,6 +478,15 @@ pub(super) fn draw_text(
 
 pub(super) fn center_y(top: i32, height: u32, font: &UiFont) -> i32 {
     top + ((height as i32 - font.height() as i32) / 2).max(0)
+}
+
+fn scale_px(logical: u32, scale: f32) -> u32 {
+    let value = (f64::from(logical) * f64::from(scale)).round();
+    if value.is_finite() && value > 0.0 {
+        value.min(f64::from(u32::MAX)) as u32
+    } else {
+        0
+    }
 }
 
 fn paint_panes(
@@ -861,6 +874,7 @@ fn paint_tab_bar(
     tab_titles: &[String],
     active: usize,
     tab_width_config: u32,
+    tabs: TabsConfig,
     indicator_override: Option<AccentPosition>,
 ) {
     let x = bar.x as i32;
@@ -875,7 +889,7 @@ fn paint_tab_bar(
     let spec = skin.tabs;
     let mut layout_spec = spec;
     layout_spec.max_width = tab_width_config;
-    let pad_x = (8.0 * scale).round().max(4.0) as u32;
+    let pad_x = scale_px(tabs.padding_x, scale);
     let usable = bar.width.saturating_sub(pad_x.saturating_mul(2));
     if usable == 0 {
         return;
@@ -888,12 +902,19 @@ fn paint_tab_bar(
         bar.height,
         f64::from(scale),
     );
-    let top_inset = (3.0 * scale).round().max(2.0) as u32;
+    let indicator = indicator_override.unwrap_or(spec.accent);
+    let reserve = indicator_reserve(indicator, scale);
+    let min_pill_h = font
+        .height()
+        .saturating_add(reserve)
+        .max(scale_px(6, scale));
+    let max_top_inset = bar.height.saturating_sub(min_pill_h) / 2;
+    let top_inset = scale_px(tabs.padding_y, scale).min(max_top_inset);
     let pill_top = bar.y.saturating_add(top_inset);
     let pill_h = bar
         .height
         .saturating_sub(top_inset.saturating_mul(2))
-        .max(6);
+        .max(min_pill_h);
     let radius = match spec.style {
         TabStyle::MacRounded => 7.0 * scale,
         TabStyle::ItermFlat => 5.0 * scale,
@@ -902,10 +923,15 @@ fn paint_tab_bar(
     }
     .max(2.5);
     let close_thickness = (1.4 * scale).max(1.2);
-    let indicator = indicator_override.unwrap_or(spec.accent);
     let metrics = indicator_metrics(indicator, scale);
     let base_pad = metrics.base_pad;
     let dot_space = metrics.dot_space;
+    let text_area_h = pill_h.saturating_sub(reserve);
+    let (text_area_top, text_area_height) = match indicator {
+        AccentPosition::Bottom => (pill_top, text_area_h),
+        AccentPosition::Top => (pill_top.saturating_add(reserve), text_area_h),
+        _ => (pill_top, pill_h),
+    };
     for (index, slot) in slots.iter().enumerate() {
         if slot.width == 0 || slot.x >= usable {
             continue;
@@ -960,7 +986,7 @@ fn paint_tab_bar(
         };
         let avail = tw.saturating_sub(text_left_pad.saturating_add(close_space).saturating_add(6));
         let text_color = if is_active { colors.fg } else { colors.muted };
-        let text_y = center_y(pill_top as i32, pill_h, font);
+        let text_y = center_y(text_area_top as i32, text_area_height, font);
         if avail > 4 {
             draw_text(
                 canvas,
@@ -1492,7 +1518,7 @@ mod tests {
         let (width, height) = (900_u32, 560_u32);
         let ui_config = crate::config::UiConfig {
             skin: name.to_owned(),
-            tab_bar_height: 28,
+            tab_bar_height: 36,
             tab_indicator: indicator.map(str::to_owned),
             ..crate::config::UiConfig::default()
         };
@@ -1576,6 +1602,7 @@ mod tests {
                 &titles,
                 0,
                 ui_config.tab_width,
+                ui_config.tabs,
                 None,
             );
         }

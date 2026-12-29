@@ -9,7 +9,7 @@ use corvnox_render::{CellMetrics, SoftwareRenderer};
 use crate::config::{TitlebarMode, WindowConfig};
 use crate::error::WindowError;
 use crate::fonts_bridge::WindowGlyphs;
-use crate::ui::UiTheme;
+use crate::ui::{UiFont, UiTheme};
 
 use super::AppState;
 
@@ -132,6 +132,7 @@ impl AppState {
         self.ui_theme = UiTheme::from_config(&config.theme);
         self.render_theme = self.ui_theme.render_theme();
         self.rebuild_fonts();
+        self.ui_tabs = UiFont::system(f64::from(config.ui.tabs.font_size) as f32, self.scale);
         self.gpu.set_opacity(config.opacity);
         if self.overlays.settings_open() {
             self.overlays.settings.close();

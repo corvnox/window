@@ -10,18 +10,18 @@ use crate::panes::Rect;
 fn content_and_pane_insets_scale() {
     let chrome = ChromeGeometry::from_config(&UiConfig::default(), TitlebarMode::Native, 2.0);
     assert_eq!(chrome.titlebar_height, 0);
-    assert_eq!(chrome.tab_bar_height, 56);
+    assert_eq!(chrome.tab_bar_height, 72);
     assert_eq!(chrome.menu_bar_height, 0);
     assert_eq!(chrome.status_bar_height, 0);
     assert_eq!(chrome.sidebar_width, 0);
     assert_eq!(chrome.pane_gap, 4);
     assert_eq!(chrome.pane_border, 0);
     let content = chrome.content_rect(1000, 800);
-    assert_eq!((content.y, content.height), (56, 744));
+    assert_eq!((content.y, content.height), (72, 728));
     let tab_bar = chrome.tab_bar_rect(1000, 800);
-    assert_eq!((tab_bar.y, tab_bar.height), (0, 56));
-    let inner = chrome.pane_inner_rect(Rect::new(0, 56, 400, 300), true);
-    assert_eq!((inner.x, inner.y), (4, 60));
+    assert_eq!((tab_bar.y, tab_bar.height), (0, 72));
+    let inner = chrome.pane_inner_rect(Rect::new(0, 72, 400, 300), true);
+    assert_eq!((inner.x, inner.y), (4, 76));
     assert_eq!((inner.width, inner.height), (392, 292));
     let small = chrome.pane_inner_rect(Rect::new(0, 56, 1, 1), false);
     assert_eq!((small.width, small.height), (1, 1));
@@ -31,16 +31,16 @@ fn content_and_pane_insets_scale() {
 fn custom_titlebar_shifts_tab_strip_and_content() {
     let chrome = ChromeGeometry::from_config(&UiConfig::default(), TitlebarMode::Custom, 2.0);
     assert_eq!(chrome.titlebar_height, 64);
-    assert_eq!(chrome.top_height(), 120);
+    assert_eq!(chrome.top_height(), 136);
     let titlebar = chrome.titlebar_rect(800, 600);
     assert_eq!(
         (titlebar.x, titlebar.y, titlebar.width, titlebar.height),
         (0, 0, 800, 64)
     );
     let tab_bar = chrome.tab_bar_rect(800, 600);
-    assert_eq!((tab_bar.y, tab_bar.height), (64, 56));
+    assert_eq!((tab_bar.y, tab_bar.height), (64, 72));
     let content = chrome.content_rect(800, 600);
-    assert_eq!((content.y, content.height), (120, 480));
+    assert_eq!((content.y, content.height), (136, 464));
     // Short windows clamp rather than underflow the content area.
     let tiny = chrome.content_rect(10, 1);
     assert_eq!((tiny.y, tiny.height), (0, 1));
@@ -51,9 +51,9 @@ fn custom_titlebar_shifts_tab_strip_and_content() {
 fn hidden_mode_has_no_titlebar_but_keeps_tab_strip() {
     let chrome = ChromeGeometry::from_config(&UiConfig::default(), TitlebarMode::Hidden, 1.0);
     assert_eq!(chrome.titlebar_height, 0);
-    assert_eq!(chrome.tab_bar_height, 28);
+    assert_eq!(chrome.tab_bar_height, 36);
     assert_eq!(chrome.tab_bar_rect(640, 480).y, 0);
-    assert_eq!(chrome.content_rect(640, 480).y, 28);
+    assert_eq!(chrome.content_rect(640, 480).y, 36);
 }
 
 #[test]
@@ -65,12 +65,12 @@ fn attached_menu_status_and_sidebar_modules_shrink_content() {
     let chrome = ChromeGeometry::from_config(&config, TitlebarMode::Custom, 1.0);
     assert_eq!(chrome.menu_bar_height, 24);
     assert_eq!(chrome.titlebar_height, 32);
-    assert_eq!(chrome.tab_bar_height, 28);
+    assert_eq!(chrome.tab_bar_height, 36);
     assert_eq!(chrome.status_bar_height, 22);
     assert_eq!(chrome.sidebar_width, 200);
     let content = chrome.content_rect(1000, 800);
-    assert_eq!((content.x, content.y), (200, 84));
-    assert_eq!((content.width, content.height), (800, 694));
+    assert_eq!((content.x, content.y), (200, 92));
+    assert_eq!((content.width, content.height), (800, 686));
     assert_eq!(chrome.menu_bar_rect(1000, 800).y, 0);
     assert_eq!(chrome.titlebar_rect(1000, 800).y, 24);
     assert_eq!(chrome.tab_bar_rect(1000, 800).y, 56);
@@ -78,7 +78,7 @@ fn attached_menu_status_and_sidebar_modules_shrink_content() {
     let sidebar = chrome.sidebar_rect(1000, 800);
     assert_eq!(
         (sidebar.x, sidebar.y, sidebar.width, sidebar.height),
-        (0, 84, 200, 694)
+        (0, 92, 200, 686)
     );
     // Detaching the tab bar hides it even when a height is configured.
     config.set_module(ModuleId::TabBar, false);

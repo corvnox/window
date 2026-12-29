@@ -92,4 +92,4 @@ English | [Español](../es/01-specification.md)
 
 ## Current Linux scope
 
-Tabs, splits, focus borders, TOML config/theme with live reload, `--config` and settings persistence, clipboard policy, paste protection, kernel events, built-in/disk custom skins, image pipeline, DPI, mouse/wheel, scrollbar, context menu, zoom, fullscreen, shortcuts, palette, settings, titlebar modes, best-effort opacity, local font engine (bitmap fallback) and accessibility model are wired. Pending: real AT-SPI adapter, fd idle PTY wake, macOS/Windows backends, packaging, animation scheduling and startup bench.
+Tabs, splits, focus borders, TOML config/theme with live reload, `--config` and settings persistence, clipboard policy, paste protection, kernel events, built-in/disk custom skins, image pipeline, DPI, mouse/wheel, customizable scrollbar, customizable tab font/padding, context menu, zoom, fullscreen, shortcuts, palette, settings, titlebar modes, best-effort opacity, local font engine (bitmap fallback) and accessibility model are wired. Pending: real AT-SPI adapter, fd idle PTY wake, macOS/Windows backends, packaging, animation scheduling and startup bench.
