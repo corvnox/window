@@ -14,6 +14,7 @@ mod pane_frame;
 mod paste_paint;
 mod render;
 mod scrollbar;
+mod search;
 mod skin;
 mod viewport;
 
@@ -159,6 +160,8 @@ pub struct AppState {
     config_path: Option<PathBuf>,
     skins: SkinRegistry,
     overlays: OverlayState,
+    history_search: Option<crate::ui::search::SearchState>,
+    search_highlight: Selection,
     titlebar_hover: Option<TitlebarButton>,
     context_menu: Option<context_menu::ContextMenuState>,
     scrollbar_drag: Option<scrollbar::ScrollbarDrag>,
@@ -238,6 +241,8 @@ impl AppState {
             config_path: None,
             skins,
             overlays: OverlayState::new(),
+            history_search: None,
+            search_highlight: Selection::new(),
             titlebar_hover: None,
             context_menu: None,
             scrollbar_drag: None,
@@ -376,6 +381,7 @@ impl AppState {
     }
 
     fn resize_all(&mut self, width: u32, height: u32) -> Result<(), WindowError> {
+        self.invalidate_search();
         self.gpu.resize(width, height);
         let metrics = self.metrics;
         let chrome = self.chrome.clone();
@@ -544,7 +550,11 @@ impl AppState {
         self.menu_open = None;
         self.cancel_context_menu();
         self.cancel_scrollbar_drag();
+        if action != Action::FindHistory {
+            self.close_search();
+        }
         match action {
+            Action::FindHistory => self.toggle_search(),
             Action::Quit => self.should_exit = true,
             Action::NewTab => self.new_tab()?,
             Action::CloseTab => self.close_tab()?,
@@ -770,6 +780,8 @@ impl AppState {
         let mut exited_single = false;
         let mut changed = false;
         let mut title_changed = false;
+        let mut search_changed = false;
+        let active_index = self.active;
         let clipboard_config = self.config.clipboard;
         let cell_width = self.metrics.cell_width();
         let cell_height = self.metrics.cell_height();
@@ -777,13 +789,16 @@ impl AppState {
             let tabs = &mut self.tabs;
             let clipboard = &mut self.clipboard;
             let window = &self.window;
-            for tab in tabs {
+            for (index, tab) in tabs.iter_mut().enumerate() {
+                let active_pane = tab.layout.active();
                 let single_pane = tab.sessions.len() == 1;
                 for store in tab.graphics.values_mut() {
                     store.set_cell_size(cell_width, cell_height);
                 }
                 for (id, session) in tab.sessions.iter_mut() {
                     let report = session.pump()?;
+                    search_changed |=
+                        index == active_index && *id == active_pane && report.output_bytes > 0;
                     if report.output_bytes > 0
                         && tab.selection_pane == *id
                         && tab.selection.normalized().is_some()
@@ -880,6 +895,9 @@ impl AppState {
                     }
                 }
             }
+        }
+        if search_changed {
+            self.invalidate_search();
         }
         if title_changed {
             self.refresh_title();

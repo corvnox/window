@@ -235,10 +235,23 @@ impl ApplicationHandler for Application {
                     state.close_menu();
                     return;
                 }
+                if state.search_open() {
+                    if let Err(error) = state.handle_search_key(
+                        &event.logical_key,
+                        event.text.as_deref(),
+                        self.modifiers,
+                    ) {
+                        self.fail(event_loop, error);
+                    }
+                    return;
+                }
                 if state.overlay_open() {
                     if let Some(action) =
                         resolve(&event.logical_key, event.physical_key, self.modifiers)
-                        && matches!(action, Action::TogglePalette | Action::OpenSettings)
+                        && matches!(
+                            action,
+                            Action::TogglePalette | Action::OpenSettings | Action::FindHistory
+                        )
                     {
                         if let Err(error) = state.apply_action(action) {
                             self.fail(event_loop, error);
@@ -273,6 +286,10 @@ impl ApplicationHandler for Application {
                 }
             }
             WindowEvent::Ime(Ime::Commit(text)) => {
+                if state.search_open() {
+                    state.search_append(&text);
+                    return;
+                }
                 if state.overlay_open() {
                     return;
                 }
@@ -318,6 +335,12 @@ impl ApplicationHandler for Application {
                 button,
                 ..
             } => {
+                if state.search_open() {
+                    if let Err(error) = state.handle_search_mouse(button, button_state) {
+                        self.fail(event_loop, error);
+                    }
+                    return;
+                }
                 if state.overlay_open() {
                     return;
                 }

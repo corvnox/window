@@ -151,6 +151,7 @@ impl AppState {
             ContextMenuAction::Copy => self.apply_action(Action::CopyScreen)?,
             ContextMenuAction::Paste => self.apply_action(Action::PasteClipboard)?,
             ContextMenuAction::SelectScreen => self.select_screen()?,
+            ContextMenuAction::FindHistory => self.apply_action(Action::FindHistory)?,
         }
         self.touch_activity();
         Ok(())

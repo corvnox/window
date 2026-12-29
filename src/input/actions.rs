@@ -21,6 +21,8 @@ pub enum Action {
     PreviousTab,
     /// Copy the visible screen selection or full screen to the clipboard.
     CopyScreen,
+    /// Search the active pane history and live rows.
+    FindHistory,
     /// Paste clipboard text into the focused pane.
     PasteClipboard,
     /// Toggle the window fullscreen state.

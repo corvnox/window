@@ -93,3 +93,15 @@ cargo test   # 198 unit tests
 
 ## Documentation and license
 Bilingual docs: [`docs/README.md`](docs/README.md), [English](docs/en/00-index.md), [Español](docs/es/00-index.md). Code: GPL-3.0-or-later (`LICENSE`, `NOTICE`). Docs: CC-BY-SA-4.0 unless stated otherwise; code snippets inherit GPL-3.0-or-later.
+
+## History search
+**Find...** in the right-click menu, `Ctrl+Shift+F` or **Find History** in the
+command palette opens local
+case-sensitive search in the active pane. Type a query and press Enter to
+find the newest result; Enter/Up or Prev moves older, Shift+Enter/Down or
+Next moves newer. Escape or Close closes the panel. The search joins soft
+wraps, respects hard line breaks, highlights wide glyphs, and excludes the
+alternate screen. Queries are bounded to 256 UTF-8 bytes and the latest
+2048 matches are navigable (`*` indicates older matches were omitted).
+Output or resizing invalidates coordinates; press Enter to refresh. Search
+input never goes to the PTY. Closing leaves the viewport at the last result.

@@ -48,13 +48,14 @@ macro_rules! commands {
 }
 
 /// Palette catalog in stable display order: every [`Action`] variant once.
-pub const COMMANDS: [Command; 25] = commands! {
+pub const COMMANDS: [Command; 26] = commands! {
     Quit: "Quit", "Quit", "Ctrl+Shift+Q";
     NewTab: "New Tab", "NewTab", "Ctrl+Shift+T";
     CloseTab: "Close Tab", "CloseTab", "Ctrl+Shift+W";
     NextTab: "Next Tab", "NextTab", "Ctrl+Tab";
     PreviousTab: "Previous Tab", "PreviousTab", "Ctrl+Shift+Tab";
     CopyScreen: "Copy Screen", "CopyScreen", "Ctrl+Shift+C";
+    FindHistory: "Find History", "FindHistory", "Ctrl+Shift+F";
     PasteClipboard: "Paste", "PasteClipboard", "Ctrl+Shift+V";
     ToggleFullscreen: "Toggle Fullscreen", "ToggleFullscreen", "F11";
     ZoomIn: "Zoom In", "ZoomIn", "Ctrl+Shift+=";
@@ -205,13 +206,14 @@ impl PaletteState {
 mod tests {
     use super::*;
 
-    const ALL_ACTIONS: [Action; 25] = [
+    const ALL_ACTIONS: [Action; 26] = [
         Action::Quit,
         Action::NewTab,
         Action::CloseTab,
         Action::NextTab,
         Action::PreviousTab,
         Action::CopyScreen,
+        Action::FindHistory,
         Action::PasteClipboard,
         Action::ToggleFullscreen,
         Action::ZoomIn,

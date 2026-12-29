@@ -35,7 +35,11 @@ impl AppState {
             (
                 active_id,
                 tab.layout.visible_rects(content.width, content.height),
-                tab.selection_for(active_id),
+                if self.history_search.is_some() {
+                    self.search_highlight
+                } else {
+                    tab.selection_for(active_id)
+                },
             )
         };
         let mut panes = Vec::with_capacity(rects.len());

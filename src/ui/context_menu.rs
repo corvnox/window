@@ -16,12 +16,15 @@ pub enum ContextMenuAction {
     Paste,
     /// Select the entire visible screen.
     SelectScreen,
+    /// Search history and live text in the active pane.
+    FindHistory,
 }
 
-const ITEMS: [(ContextMenuAction, &str); 3] = [
+const ITEMS: [(ContextMenuAction, &str); 4] = [
     (ContextMenuAction::Copy, "Copy"),
     (ContextMenuAction::Paste, "Paste"),
     (ContextMenuAction::SelectScreen, "Select screen"),
+    (ContextMenuAction::FindHistory, "Find..."),
 ];
 
 /// Theme colors used to paint a context menu.
@@ -51,7 +54,7 @@ struct Item {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ContextMenu {
     panel: Rect,
-    items: [Item; 3],
+    items: [Item; 4],
     row_height: u32,
     pad_x: u32,
     copy_enabled: bool,
@@ -283,6 +286,11 @@ mod tests {
         assert_eq!(
             enabled.action_at(center(select).0, center(select).1),
             Some(ContextMenuAction::SelectScreen)
+        );
+        let find = enabled.items[3].rect;
+        assert_eq!(
+            disabled.action_at(center(find).0, center(find).1),
+            Some(ContextMenuAction::FindHistory)
         );
         assert_eq!(enabled.action_at(0.0, 0.0), None);
     }
