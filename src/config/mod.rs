@@ -21,6 +21,7 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 
 mod clipboard;
+mod effects;
 mod persist;
 pub mod reload;
 pub mod skin;
@@ -31,6 +32,7 @@ use serde::{Deserialize, Serialize};
 
 pub use clipboard::ClipboardConfig;
 pub use corvnox_skins::{ModuleId, ModuleSet, SkinDefinition, SkinId, SkinRegistry};
+pub use effects::{EffectsConfig, is_valid_shader_name};
 pub use persist::save_atomic;
 pub use reload::{ConfigReloader, ConfigWatcher, ReloadEvent, ReloadResult};
 pub use skin::{
@@ -39,7 +41,9 @@ pub use skin::{
 };
 pub use theme::{ThemeConfig, ThemePreset};
 pub use ui::{
-    FontConfig, ModuleConfig, ScrollbarConfig, ScrollbarMode, TabsConfig, TitlebarMode, UiConfig,
+    BackgroundMode, FontConfig, ModuleConfig, RenderingConfig, ScrollbarConfig, ScrollbarMode,
+    TabColorRuleConfig, TabsConfig, TitlebarMode, TransparencyConfig, TransparencyFallback,
+    UiConfig, WindowAppearanceConfig,
 };
 
 /// Configuration load/parse/validation failure.
@@ -91,6 +95,8 @@ pub struct WindowConfig {
     /// Clipboard protocol policy (`[clipboard]`); OSC 52 write/read are denied
     /// by default.
     pub clipboard: ClipboardConfig,
+    /// Post-processing effects configuration (`[effects]`).
+    pub effects: EffectsConfig,
     /// Deprecated top-level alias for `[font].use_system`; when present it
     /// overrides the `[font]` value.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -116,6 +122,7 @@ impl Default for WindowConfig {
             theme: ThemeConfig::default(),
             font: FontConfig::default(),
             clipboard: ClipboardConfig::default(),
+            effects: EffectsConfig::default(),
             use_system_font: None,
             titlebar_mode: TitlebarMode::Native,
             opacity: 1.0,
@@ -224,6 +231,33 @@ impl WindowConfig {
                 self.opacity
             )));
         }
+        if !self.ui.window.opacity.is_finite() || !(0.0..=1.0).contains(&self.ui.window.opacity) {
+            return Err(ConfigError::new(format!(
+                "ui.window.opacity must be in 0.0..=1.0, got {}",
+                self.ui.window.opacity
+            )));
+        }
+        if self.effects.shaders.len() > effects::MAX_EFFECT_SHADERS {
+            return Err(ConfigError::new(format!(
+                "effects.shaders must have at most {} entries, got {}",
+                effects::MAX_EFFECT_SHADERS,
+                self.effects.shaders.len()
+            )));
+        }
+        for shader in &self.effects.shaders {
+            if !is_valid_shader_name(shader) {
+                return Err(ConfigError::new(format!(
+                    "effects.shaders entry must be 1..={} chars of [A-Za-z0-9._-] without path separators or '..', got {shader:?}",
+                    effects::MAX_SHADER_NAME_LEN
+                )));
+            }
+        }
+        if !(1..=1000).contains(&self.effects.animation_step_ms) {
+            return Err(ConfigError::new(format!(
+                "effects.animation_step_ms must be in 1..=1000, got {}",
+                self.effects.animation_step_ms
+            )));
+        }
         if self.title.is_empty()
             || self.title.chars().count() > 256
             || self.title.chars().any(char::is_control)
@@ -242,6 +276,66 @@ impl WindowConfig {
         }
         if let Some(path) = &self.font.path {
             validate_font_text("font.path", path, 512)?;
+        }
+        for (name, color) in [
+            ("ui.tabs.strip_bg", &self.ui.tabs.strip_bg),
+            ("ui.tabs.active_bg", &self.ui.tabs.active_bg),
+            ("ui.tabs.active_fg", &self.ui.tabs.active_fg),
+            ("ui.tabs.inactive_bg", &self.ui.tabs.inactive_bg),
+            ("ui.tabs.inactive_fg", &self.ui.tabs.inactive_fg),
+            ("ui.tabs.accent", &self.ui.tabs.accent),
+        ] {
+            if let Some(value) = color
+                && parse_hex_color(value).is_none()
+            {
+                return Err(ConfigError::new(format!(
+                    "{name} must be #rrggbb, got {value:?}"
+                )));
+            }
+        }
+        if self.ui.tabs.color_rules.len() > ui::MAX_TAB_COLOR_RULES {
+            return Err(ConfigError::new(format!(
+                "ui.tabs.color_rules must have at most {} entries, got {}",
+                ui::MAX_TAB_COLOR_RULES,
+                self.ui.tabs.color_rules.len()
+            )));
+        }
+        for (index, rule) in self.ui.tabs.color_rules.iter().enumerate() {
+            if rule.match_title.is_none() && rule.match_cwd.is_none() {
+                return Err(ConfigError::new(format!(
+                    "ui.tabs.color_rules[{index}] needs match_title and/or match_cwd"
+                )));
+            }
+            for (name, pattern) in [
+                ("match_title", &rule.match_title),
+                ("match_cwd", &rule.match_cwd),
+            ] {
+                if let Some(pattern) = pattern
+                    && (pattern.is_empty()
+                        || pattern.chars().count() > ui::MAX_TAB_MATCH_PATTERN_CHARS
+                        || pattern.chars().any(char::is_control))
+                {
+                    return Err(ConfigError::new(format!(
+                        "ui.tabs.color_rules[{index}].{name} must be 1..={} printable chars",
+                        ui::MAX_TAB_MATCH_PATTERN_CHARS
+                    )));
+                }
+            }
+            for (name, color) in [
+                ("active_bg", &rule.active_bg),
+                ("active_fg", &rule.active_fg),
+                ("inactive_bg", &rule.inactive_bg),
+                ("inactive_fg", &rule.inactive_fg),
+                ("accent", &rule.accent),
+            ] {
+                if let Some(value) = color
+                    && parse_hex_color(value).is_none()
+                {
+                    return Err(ConfigError::new(format!(
+                        "ui.tabs.color_rules[{index}].{name} must be #rrggbb, got {value:?}"
+                    )));
+                }
+            }
         }
         for (name, color) in [
             ("theme.background", &self.theme.background),
@@ -557,17 +651,71 @@ mod tests {
         assert_eq!(defaults.ui.tabs.font_size, 13);
         assert_eq!(defaults.ui.tabs.padding_x, 14);
         assert_eq!(defaults.ui.tabs.padding_y, 5);
-        let parsed =
-            WindowConfig::parse("[ui.tabs]\nfont_size = 18\npadding_x = 16\npadding_y = 6\n")
-                .expect("tabs config");
+        assert!(defaults.ui.tabs.strip_bg.is_none());
+        assert!(defaults.ui.tabs.active_bg.is_none());
+        assert!(defaults.ui.tabs.active_fg.is_none());
+        assert!(defaults.ui.tabs.inactive_bg.is_none());
+        assert!(defaults.ui.tabs.inactive_fg.is_none());
+        assert!(defaults.ui.tabs.accent.is_none());
+        let parsed = WindowConfig::parse(concat!(
+            "[ui.tabs]\n",
+            "font_size = 18\npadding_x = 16\npadding_y = 6\n",
+            "strip_bg = \"#101010\"\nactive_bg = \"#202020\"\n",
+            "active_fg = \"#f0f0f0\"\ninactive_bg = \"#303030\"\n",
+            "inactive_fg = \"#909090\"\naccent = \"#e6b84c\"\n",
+        ))
+        .expect("tabs config");
         assert_eq!(parsed.ui.tabs.font_size, 18);
         assert_eq!(parsed.ui.tabs.padding_x, 16);
         assert_eq!(parsed.ui.tabs.padding_y, 6);
+        assert_eq!(parsed.ui.tabs.strip_bg.as_deref(), Some("#101010"));
+        assert_eq!(parsed.ui.tabs.active_bg.as_deref(), Some("#202020"));
+        assert_eq!(parsed.ui.tabs.active_fg.as_deref(), Some("#f0f0f0"));
+        assert_eq!(parsed.ui.tabs.inactive_bg.as_deref(), Some("#303030"));
+        assert_eq!(parsed.ui.tabs.inactive_fg.as_deref(), Some("#909090"));
+        assert_eq!(parsed.ui.tabs.accent.as_deref(), Some("#e6b84c"));
+        let with_rules = WindowConfig::parse(
+            r##"
+            [ui.tabs]
+            active_bg = "#101010"
+            [[ui.tabs.color_rules]]
+            match_title = "logs*"
+            match_cwd = "/srv/*"
+            active_bg = "#202020"
+            accent = "#ff8800"
+            [[ui.tabs.color_rules]]
+            match_cwd = "/tmp/*"
+            inactive_fg = "#909090"
+            "##,
+        )
+        .expect("color rules");
+        assert_eq!(with_rules.ui.tabs.color_rules.len(), 2);
+        assert_eq!(
+            with_rules.ui.tabs.color_rules[0].match_title.as_deref(),
+            Some("logs*")
+        );
+        assert_eq!(
+            with_rules.ui.tabs.color_rules[0].match_cwd.as_deref(),
+            Some("/srv/*")
+        );
+        assert_eq!(
+            with_rules.ui.tabs.color_rules[0].active_bg.as_deref(),
+            Some("#202020")
+        );
+        assert_eq!(
+            with_rules.ui.tabs.color_rules[1].inactive_fg.as_deref(),
+            Some("#909090")
+        );
         for bad in [
             "[ui.tabs]\nfont_size = 5\n",
             "[ui.tabs]\nfont_size = 65\n",
             "[ui.tabs]\npadding_x = 129\n",
             "[ui.tabs]\npadding_y = 65\n",
+            "[ui.tabs]\nactive_bg = \"red\"\n",
+            "[ui.tabs]\naccent = \"#fff\"\n",
+            "[ui.tabs]\n[[ui.tabs.color_rules]]\nactive_bg = \"#101010\"\n",
+            "[ui.tabs]\n[[ui.tabs.color_rules]]\nmatch_title = \"x\"\nactive_bg = \"nope\"\n",
+            "[ui.tabs]\n[[ui.tabs.color_rules]]\nmatch_title = \"\"\n",
         ] {
             assert!(WindowConfig::parse(bad).is_err(), "{bad}");
         }
@@ -670,6 +818,165 @@ mod tests {
         let serialized = toml::to_string(&kitty).expect("serialize");
         let roundtrip = WindowConfig::parse(&serialized).expect("roundtrip");
         assert_eq!(roundtrip.ui.skin, "kitty");
+    }
+
+    #[test]
+    fn window_appearance_rendering_tabs_and_effects_defaults() {
+        let cfg = WindowConfig::default();
+        assert_eq!(cfg.ui.window.background, BackgroundMode::Solid);
+        assert!((cfg.ui.window.opacity - 1.0).abs() < f32::EPSILON);
+        assert!(!cfg.ui.window.blur);
+        assert!(!cfg.ui.window.transparent_cells);
+        assert!(cfg.ui.window.transparency.respect_reduced_transparency);
+        assert_eq!(
+            cfg.ui.window.transparency.fallback,
+            TransparencyFallback::Solid
+        );
+        assert_eq!(cfg.ui.window.transparency.prefer, None);
+        assert!(!cfg.ui.rendering.prefer_font);
+        assert!(cfg.ui.rendering.box_drawing);
+        assert!(cfg.ui.rendering.block_elements);
+        assert!(cfg.ui.rendering.braille);
+        assert!(cfg.ui.tabs.enabled);
+        assert!(cfg.ui.tabs.show_new_button);
+        assert!(cfg.ui.tabs.show_close_button);
+        assert!(cfg.effects.enabled);
+        assert!(cfg.effects.shaders.is_empty());
+        assert!(cfg.effects.shader_dir.is_none());
+        assert!(cfg.effects.allow_user_shaders);
+        assert_eq!(cfg.effects.animation_step_ms, 8);
+
+        let parsed = WindowConfig::parse("").expect("empty TOML defaults");
+        assert_eq!(parsed.ui.window, cfg.ui.window);
+        assert_eq!(parsed.ui.rendering, cfg.ui.rendering);
+        assert!(parsed.ui.tabs.enabled);
+        assert!(parsed.ui.tabs.show_new_button);
+        assert!(parsed.ui.tabs.show_close_button);
+        assert_eq!(parsed.effects, cfg.effects);
+    }
+
+    #[test]
+    fn window_appearance_rendering_tabs_and_effects_parse() {
+        let cfg = WindowConfig::parse(
+            r#"
+            [ui.window]
+            background = "acrylic"
+            opacity = 0.65
+            blur = true
+            transparent_cells = true
+            [ui.window.transparency]
+            respect_reduced_transparency = false
+            fallback = "dim"
+            prefer = "mica"
+            [ui.rendering]
+            prefer_font = true
+            box_drawing = false
+            block_elements = false
+            braille = false
+            [ui.tabs]
+            enabled = false
+            show_new_button = false
+            show_close_button = false
+            [effects]
+            enabled = false
+            shaders = ["crt", "glow.v2", "scan-lines_1"]
+            shader_dir = "/tmp/shaders"
+            allow_user_shaders = false
+            animation_step_ms = 16
+            "#,
+        )
+        .expect("valid new options");
+        assert_eq!(cfg.ui.window.background, BackgroundMode::Acrylic);
+        assert!((cfg.ui.window.opacity - 0.65).abs() < 1.0e-6);
+        assert!(cfg.ui.window.blur);
+        assert!(cfg.ui.window.transparent_cells);
+        assert!(!cfg.ui.window.transparency.respect_reduced_transparency);
+        assert_eq!(
+            cfg.ui.window.transparency.fallback,
+            TransparencyFallback::Dim
+        );
+        assert_eq!(
+            cfg.ui.window.transparency.prefer,
+            Some(BackgroundMode::Mica)
+        );
+        assert!(cfg.ui.rendering.prefer_font);
+        assert!(!cfg.ui.rendering.box_drawing);
+        assert!(!cfg.ui.rendering.block_elements);
+        assert!(!cfg.ui.rendering.braille);
+        assert!(!cfg.ui.tabs.enabled);
+        assert!(!cfg.ui.tabs.show_new_button);
+        assert!(!cfg.ui.tabs.show_close_button);
+        assert!(!cfg.effects.enabled);
+        assert_eq!(cfg.effects.shaders, ["crt", "glow.v2", "scan-lines_1"]);
+        assert_eq!(
+            cfg.effects.shader_dir.as_deref(),
+            Some(std::path::Path::new("/tmp/shaders"))
+        );
+        assert!(!cfg.effects.allow_user_shaders);
+        assert_eq!(cfg.effects.animation_step_ms, 16);
+
+        let serialized = toml::to_string(&cfg).expect("serialize");
+        let roundtrip = WindowConfig::parse(&serialized).expect("roundtrip");
+        assert_eq!(roundtrip.ui.window, cfg.ui.window);
+        assert_eq!(roundtrip.ui.rendering, cfg.ui.rendering);
+        assert_eq!(roundtrip.ui.tabs, cfg.ui.tabs);
+        assert_eq!(roundtrip.effects, cfg.effects);
+
+        for mode in BackgroundMode::ALL {
+            let text = format!("[ui.window]\nbackground = \"{}\"\n", mode.as_str());
+            let parsed = WindowConfig::parse(&text).expect("background mode");
+            assert_eq!(parsed.ui.window.background, mode);
+        }
+        for fallback in TransparencyFallback::ALL {
+            let text = format!(
+                "[ui.window.transparency]\nfallback = \"{}\"\n",
+                fallback.as_str()
+            );
+            let parsed = WindowConfig::parse(&text).expect("fallback mode");
+            assert_eq!(parsed.ui.window.transparency.fallback, fallback);
+        }
+    }
+
+    #[test]
+    fn rejects_invalid_window_rendering_and_effects_options() {
+        for bad in [
+            "[ui.window]\nopacity = -0.1\n",
+            "[ui.window]\nopacity = 1.1\n",
+            "[ui.window]\nopacity = nan\n",
+            "[ui.window]\nbackground = \"neon\"\n",
+            "[ui.window.transparency]\nfallback = \"blur\"\n",
+            "[ui.window.transparency]\nprefer = \"solid-ish\"\n",
+            "[ui.window]\nunknown = true\n",
+            "[ui.window.transparency]\nunknown = true\n",
+            "[ui.rendering]\nunknown = true\n",
+            "[ui.tabs]\nunknown = true\n",
+            "[effects]\nunknown = true\n",
+            "[effects]\nanimation_step_ms = 0\n",
+            "[effects]\nanimation_step_ms = 1001\n",
+            "[effects]\nshaders = [\"\"]\n",
+            "[effects]\nshaders = [\"../escape\"]\n",
+            "[effects]\nshaders = [\"foo/bar\"]\n",
+            "[effects]\nshaders = [\"foo\\\\bar\"]\n",
+            "[effects]\nshaders = [\"bad name\"]\n",
+            "[effects]\nshaders = [\"bad!name\"]\n",
+            "[effects]\nshaders = [\"a..b\"]\n",
+        ] {
+            assert!(WindowConfig::parse(bad).is_err(), "{bad}");
+        }
+        let too_long = format!("[effects]\nshaders = [\"{}\"]\n", "a".repeat(65));
+        assert!(WindowConfig::parse(&too_long).is_err());
+        let max_name = format!("[effects]\nshaders = [\"{}\"]\n", "a".repeat(64));
+        assert!(WindowConfig::parse(&max_name).is_ok());
+        let too_many = (0..17)
+            .map(|index| format!("\"s{index}\""))
+            .collect::<Vec<_>>()
+            .join(", ");
+        assert!(WindowConfig::parse(&format!("[effects]\nshaders = [{too_many}]\n")).is_err());
+        let max_many = (0..16)
+            .map(|index| format!("\"s{index}\""))
+            .collect::<Vec<_>>()
+            .join(", ");
+        assert!(WindowConfig::parse(&format!("[effects]\nshaders = [{max_many}]\n")).is_ok());
     }
 
     #[test]

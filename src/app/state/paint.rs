@@ -10,15 +10,15 @@
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 
-use corvnox_skins::{AccentPosition, ControlStyle, SkinDefinition, TabStyle};
+use corvnox_skins::{AccentPosition, ControlStyle, SkinDefinition};
 
-use crate::config::TabsConfig;
+use crate::config::{TabsConfig, parse_hex_color};
 use crate::panes::Rect;
 use crate::ui::{
     Canvas, ChromeGeometry, Color, ContextMenuColors, DropdownLayout, HeadingLayout, MenuGroup,
-    PaletteState, SettingsState, TitlebarButton, TitlebarGeometry, UiFont, UiTheme,
-    dropdown_layout, entries_for_group, heading_layout, indicator_metrics, indicator_reserve,
-    menu_groups, paint_active_indicator,
+    PaletteState, SettingsState, TabBarLayoutSpec, TabColorOverride, TitlebarButton,
+    TitlebarGeometry, UiFont, UiTheme, dropdown_layout, entries_for_group, heading_layout,
+    indicator_metrics, layout_tab_bar, menu_groups, paint_active_indicator, tab_radius,
 };
 
 use super::AppState;
@@ -128,6 +128,7 @@ impl AppState {
             tab.layout.active().hash(&mut hasher);
             tab.events.attention().hash(&mut hasher);
             tab.events.notification().hash(&mut hasher);
+            tab.color_override.hash(&mut hasher);
             if let Some(pane) = tab.events.pane(tab.layout.active()) {
                 pane.cwd.hash(&mut hasher);
                 pane.progress
@@ -210,7 +211,20 @@ impl AppState {
             .map(|module| module.label())
             .collect();
         let tab_width_config = self.config.ui.tab_width;
-        let tabs_config = self.config.ui.tabs;
+        let tabs_config = self.config.ui.tabs.clone();
+        let base_tab_colors = TabColorOverride::from_config(&tabs_config);
+        let tab_colors: Vec<TabColorOverride> = self
+            .tabs
+            .iter()
+            .map(|tab| {
+                let cwd = tab
+                    .events
+                    .pane(tab.layout.active())
+                    .and_then(|pane| pane.cwd.as_deref());
+                self.tab_color_rules
+                    .resolve(&base_tab_colors, &tab.title, cwd, &tab.color_override)
+            })
+            .collect();
         let title = self.window_title();
         let hover = self.titlebar_hover;
         let menu_open = self.menu_open;
@@ -293,6 +307,7 @@ impl AppState {
                     active,
                     tab_width_config,
                     tabs_config,
+                    &tab_colors,
                     chrome.tab_indicator,
                 );
             }
@@ -544,15 +559,6 @@ pub(super) fn draw_text(
 
 pub(super) fn center_y(top: i32, height: u32, font: &UiFont) -> i32 {
     top + ((height as i32 - font.height() as i32) / 2).max(0)
-}
-
-fn scale_px(logical: u32, scale: f32) -> u32 {
-    let value = (f64::from(logical) * f64::from(scale)).round();
-    if value.is_finite() && value > 0.0 {
-        value.min(f64::from(u32::MAX)) as u32
-    } else {
-        0
-    }
 }
 
 fn paint_panes(
@@ -941,75 +947,59 @@ fn paint_tab_bar(
     active: usize,
     tab_width_config: u32,
     tabs: TabsConfig,
+    tab_colors: &[TabColorOverride],
     indicator_override: Option<AccentPosition>,
 ) {
+    let strip_bg = tabs
+        .strip_bg
+        .as_deref()
+        .and_then(parse_hex_color)
+        .map(|[r, g, b]| Color::rgb(r, g, b))
+        .unwrap_or(colors.chrome_bg);
+    let base_global = TabColorOverride::from_config(&tabs);
     let x = bar.x as i32;
     let y = bar.y as i32;
     let w = bar.width as i32;
     let h = bar.height as i32;
-    canvas.fill_rect(x, y, w, h, colors.chrome_bg);
+    canvas.fill_rect(x, y, w, h, strip_bg);
     canvas.fill_rect(x, y + h - 1, w, 1, colors.hairline.with_alpha(110));
-    if tab_titles.is_empty() {
-        return;
-    }
     let spec = skin.tabs;
-    let mut layout_spec = spec;
-    layout_spec.max_width = tab_width_config;
-    let pad_x = scale_px(tabs.padding_x, scale);
-    let usable = bar.width.saturating_sub(pad_x.saturating_mul(2));
-    if usable == 0 {
-        return;
-    }
-    let slots = corvnox_skins::layout_tabs(
-        usable,
-        tab_titles.len(),
+    let font_height = font.height();
+    let geometry = layout_tab_bar(&TabBarLayoutSpec {
+        bar,
+        count: tab_titles.len(),
         active,
-        &layout_spec,
-        bar.height,
-        f64::from(scale),
-    );
+        max_tab_width: tab_width_config,
+        tabs,
+        tab_spec: spec,
+        indicator_override,
+        scale,
+        font_height,
+    });
+    let radius = tab_radius(spec.style, scale);
     let indicator = indicator_override.unwrap_or(spec.accent);
-    let reserve = indicator_reserve(indicator, scale);
-    let min_pill_h = font
-        .height()
-        .saturating_add(reserve)
-        .max(scale_px(6, scale));
-    let max_top_inset = bar.height.saturating_sub(min_pill_h) / 2;
-    let top_inset = scale_px(tabs.padding_y, scale).min(max_top_inset);
-    let pill_top = bar.y.saturating_add(top_inset);
-    let pill_h = bar
-        .height
-        .saturating_sub(top_inset.saturating_mul(2))
-        .max(min_pill_h);
-    let radius = match spec.style {
-        TabStyle::MacRounded => 7.0 * scale,
-        TabStyle::ItermFlat => 5.0 * scale,
-        TabStyle::KittyCompact => 6.0 * scale,
-        TabStyle::WindowsSlanted => 5.0 * scale,
-    }
-    .max(2.5);
-    let close_thickness = (1.4 * scale).max(1.2);
     let metrics = indicator_metrics(indicator, scale);
-    let base_pad = metrics.base_pad;
-    let dot_space = metrics.dot_space;
-    let text_area_h = pill_h.saturating_sub(reserve);
-    let (text_area_top, text_area_height) = match indicator {
-        AccentPosition::Bottom => (pill_top, text_area_h),
-        AccentPosition::Top => (pill_top.saturating_add(reserve), text_area_h),
-        _ => (pill_top, pill_h),
-    };
-    for (index, slot) in slots.iter().enumerate() {
-        if slot.width == 0 || slot.x >= usable {
+    let close_thickness = (1.4 * scale).max(1.2);
+    for (index, slot) in geometry.slots.iter().enumerate() {
+        let pill = slot.pill;
+        if pill.width == 0 || pill.height == 0 {
             continue;
         }
-        let slot_w = slot.width.min(usable.saturating_sub(slot.x));
-        let tx = bar.x + pad_x + slot.x;
-        let tw = slot_w;
-        let is_active = index == active;
-        let xf = tx as f32;
-        let yf = pill_top as f32;
-        let wf = tw as f32;
-        let hf = pill_h as f32;
+        let xf = pill.x as f32;
+        let yf = pill.y as f32;
+        let wf = pill.width as f32;
+        let hf = pill.height as f32;
+        let is_active = slot.active;
+        let overrides = tab_colors.get(index).copied().unwrap_or(base_global);
+        let active_bg = overrides.active_bg.unwrap_or(colors.panel);
+        let active_fg = overrides.active_fg.unwrap_or(colors.fg);
+        let inactive_bg = overrides.inactive_bg.unwrap_or_else(|| {
+            colors
+                .recessed
+                .with_alpha(if colors.light { 90 } else { 120 })
+        });
+        let inactive_fg = overrides.inactive_fg.unwrap_or(colors.muted);
+        let accent = overrides.accent.unwrap_or(colors.accent);
         if is_active {
             canvas.shadow(
                 xf,
@@ -1022,62 +1012,77 @@ fn paint_tab_bar(
                     .shadow
                     .with_alpha(if colors.light { 45 } else { 110 }),
             );
-            canvas.rounded_rect(xf, yf, wf, hf, radius, colors.panel);
+            canvas.rounded_rect(xf, yf, wf, hf, radius, active_bg);
             canvas.rounded_rect_stroke(xf, yf, wf, hf, radius, 1.0, colors.hairline);
-            paint_active_indicator(
-                canvas,
-                colors.accent,
-                indicator,
-                (xf, yf, wf, hf),
-                scale,
-                metrics,
-            );
+            paint_active_indicator(canvas, accent, indicator, (xf, yf, wf, hf), scale, metrics);
         } else {
-            canvas.rounded_rect(
-                xf,
-                yf,
-                wf,
-                hf,
-                radius,
-                colors
-                    .recessed
-                    .with_alpha(if colors.light { 90 } else { 120 }),
-            );
+            canvas.rounded_rect(xf, yf, wf, hf, radius, inactive_bg);
         }
-        let text_left_pad = base_pad + dot_space;
-        let close_space = if spec.show_close {
-            (20.0 * scale).round().max(14.0) as u32
-        } else {
-            0
-        };
-        let avail = tw.saturating_sub(text_left_pad.saturating_add(close_space).saturating_add(6));
-        let text_color = if is_active { colors.fg } else { colors.muted };
-        let text_y = center_y(text_area_top as i32, text_area_height, font);
-        if avail > 4 {
+        let text_color = if is_active { active_fg } else { inactive_fg };
+        if slot.text.width > 4 && slot.text.height > 4 {
+            let text_y = center_y(slot.text.y as i32, slot.text.height, font);
             draw_text(
                 canvas,
                 font,
                 tab_titles.get(index).map_or("", String::as_str),
-                tx as i32 + text_left_pad as i32,
+                slot.text.x as i32,
                 text_y,
                 text_color,
-                avail,
+                slot.text.width,
                 Align::Left,
             );
         }
-        if spec.show_close && tw > 24 {
-            let cx = (tx + tw).saturating_sub((12.0 * scale).round().max(8.0) as u32) as f32;
-            let cy = pill_top as f32 + pill_h as f32 / 2.0;
-            let s = (3.2 * scale).max(2.2);
+        if let Some(close) = slot.close {
+            let cx = close.x as f32 + close.width as f32 / 2.0;
+            let cy = close.y as f32 + close.height as f32 / 2.0;
+            let s = (close.width as f32 * 0.18).max(2.2);
             let close_color = if is_active {
-                colors.muted
+                active_fg.mix(colors.muted, 35)
             } else {
-                colors.muted.with_alpha(150)
+                inactive_fg.with_alpha(150)
             };
             canvas.line(cx - s, cy - s, cx + s, cy + s, close_thickness, close_color);
             canvas.line(cx - s, cy + s, cx + s, cy - s, close_thickness, close_color);
         }
     }
+    if let Some(button) = geometry.new_button {
+        paint_new_tab_button(canvas, colors, button, radius, scale);
+    }
+}
+
+fn paint_new_tab_button(
+    canvas: &mut Canvas,
+    colors: &Palette,
+    button: Rect,
+    radius: f32,
+    scale: f32,
+) {
+    if button.width == 0 || button.height == 0 {
+        return;
+    }
+    let x = button.x as f32;
+    let y = button.y as f32;
+    let w = button.width as f32;
+    let h = button.height as f32;
+    let r = radius.min(w.min(h) * 0.5);
+    canvas.rounded_rect(
+        x,
+        y,
+        w,
+        h,
+        r,
+        colors
+            .recessed
+            .with_alpha(if colors.light { 140 } else { 170 }),
+    );
+    canvas.rounded_rect_stroke(x, y, w, h, r, 1.0, colors.hairline.with_alpha(180));
+    let cx = x + w * 0.5;
+    let cy = y + h * 0.5;
+    let arm = (w.min(h) * 0.2).max(2.0);
+    let thickness = (1.7 * scale).max(1.3);
+    let icon = colors.fg.mix(colors.muted, 30);
+    canvas.line(cx - arm, cy, cx + arm, cy, thickness, icon);
+    canvas.line(cx, cy - arm, cx, cy + arm, thickness, icon);
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1668,7 +1673,8 @@ mod tests {
                 &titles,
                 0,
                 ui_config.tab_width,
-                ui_config.tabs,
+                ui_config.tabs.clone(),
+                &[],
                 None,
             );
         }

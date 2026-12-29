@@ -37,10 +37,40 @@
 //!   `packaging/windows/README.md`. Neither file is embedded or packaged by
 //!   the current build.
 
+use corvnox_platform::window_material::{
+    MaterialRequest, MaterialResolution, PlatformInfo, apply_material,
+};
+use winit::window::Window;
+
 /// Human-readable platform label for diagnostics.
 #[must_use]
 pub const fn backend_label() -> &'static str {
     "windows (skeleton)"
+}
+
+/// Resolves and applies a window material through the DWM adapter.
+///
+/// The raw `HWND` is extracted from winit's window handle without `unsafe` and
+/// passed to `corvnox-platform`; a missing handle resolves to a solid fallback
+/// with a reason instead of failing.
+pub fn apply_window_material(
+    window: &Window,
+    request: MaterialRequest,
+    platform: PlatformInfo,
+) -> MaterialResolution {
+    apply_material(window_handle(window), request, platform)
+}
+
+fn window_handle(window: &Window) -> isize {
+    use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    window
+        .window_handle()
+        .ok()
+        .and_then(|handle| match handle.as_raw() {
+            RawWindowHandle::Win32(win32) => Some(win32.hwnd.get()),
+            _ => None,
+        })
+        .unwrap_or(0)
 }
 
 /// Planned Windows host responsibilities, exposed for diagnostics.
