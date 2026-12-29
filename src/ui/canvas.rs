@@ -69,7 +69,7 @@ impl Color {
     /// Perceived luminance (`0..=255`).
     #[must_use]
     pub const fn luminance(self) -> u16 {
-        (self.r as u16 * 299 + self.g as u16 * 587 + self.b as u16 * 114) / 1000
+        ((self.r as u32 * 299 + self.g as u32 * 587 + self.b as u32 * 114) / 1000) as u16
     }
 
     /// Whether this color is perceptually light.
