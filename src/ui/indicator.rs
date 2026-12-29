@@ -37,6 +37,17 @@ pub(crate) fn indicator_metrics(indicator: AccentPosition, scale: f32) -> Indica
     }
 }
 
+/// Vertical space (physical pixels) a top/bottom indicator reserves so tab
+/// labels stay clear of the active underline.
+#[must_use]
+pub(crate) fn indicator_reserve(indicator: AccentPosition, scale: f32) -> u32 {
+    if !matches!(indicator, AccentPosition::Top | AccentPosition::Bottom) {
+        return 0;
+    }
+    let line_h = (2.0 * scale).max(1.5);
+    (line_h + 4.0 * scale).ceil().max(0.0) as u32
+}
+
 /// Draws the active-tab indicator inside `rect` (`x`, `y`, `w`, `h`).
 ///
 /// `LineBottom`/`Bottom` is a compact centered pill near the bottom edge;
@@ -110,6 +121,14 @@ mod tests {
         let width =
             lit.iter().map(|&(x, _)| x).max().unwrap() - lit.iter().map(|&(x, _)| x).min().unwrap();
         assert!((20..=30).contains(&width), "compact line width {width}");
+    }
+
+    #[test]
+    fn line_indicator_reserves_vertical_text_space() {
+        assert_eq!(indicator_reserve(AccentPosition::None, 1.0), 0);
+        assert_eq!(indicator_reserve(AccentPosition::Dot, 1.0), 0);
+        assert_eq!(indicator_reserve(AccentPosition::Bottom, 1.0), 6);
+        assert!(indicator_reserve(AccentPosition::Top, 2.0) >= 12);
     }
 
     #[test]

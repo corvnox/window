@@ -174,13 +174,13 @@ mod tests {
         assert_eq!(bounds.x, 0);
         assert_eq!(bounds.y, 32);
         assert_eq!(bounds.width, 800);
-        assert_eq!(bounds.height, 28);
+        assert_eq!(bounds.height, 36);
         let pane_one = tree.find("tab-1-pane-0").expect("pane 0");
         let pane_two = tree.find("tab-1-pane-1").expect("pane 1");
         let bounds_one = pane_one.bounds().expect("pane 0 bounds");
         let bounds_two = pane_two.bounds().expect("pane 1 bounds");
-        assert_eq!(bounds_one.y, 62);
-        assert_eq!(bounds_two.y, 62);
+        assert_eq!(bounds_one.y, 70);
+        assert_eq!(bounds_two.y, 70);
         assert!(bounds_two.x > bounds_one.x);
         // Borderless default: both panes inset by the pane gap only.
         assert_eq!((bounds_one.width, bounds_one.height), (396, 296));

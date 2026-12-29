@@ -164,6 +164,7 @@ pub struct AppState {
     last_titlebar_click: Option<(Instant, PhysicalPosition<f64>)>,
     ui_font: UiFont,
     ui_small: UiFont,
+    ui_tabs: UiFont,
     chrome_canvas: Option<Canvas>,
     chrome_canvas_signature: u64,
     menu_open: Option<usize>,
@@ -215,6 +216,7 @@ impl AppState {
         let chrome = skin::chrome_geometry(&config, scale, &skins);
         let ui_theme = UiTheme::from_config(&config.theme);
         let scrollback_lines = config.scrollback_lines;
+        let tab_font_size = f64::from(config.ui.tabs.font_size) as f32;
         let state = Self {
             window,
             tabs: vec![Tab::new(session, "Tab 1".to_owned())],
@@ -241,6 +243,7 @@ impl AppState {
             last_titlebar_click: None,
             ui_font: UiFont::system(13.0, scale),
             ui_small: UiFont::system(11.0, scale),
+            ui_tabs: UiFont::system(tab_font_size, scale),
             chrome_canvas: None,
             chrome_canvas_signature: 0,
             menu_open: None,

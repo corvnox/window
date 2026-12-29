@@ -37,7 +37,14 @@ impl AppState {
         let rows = usize::from(session.size().1);
         let offset = tab.scroll_offset(active).min(limit);
         let inner = self.active_pane_inner_rect()?;
-        Scrollbar::new(inner, rows, limit, offset, self.scale)
+        Scrollbar::new(
+            inner,
+            rows,
+            limit,
+            offset,
+            self.scale,
+            &self.config.ui.scrollbar,
+        )
     }
 
     /// Whether a scrollbar drag is currently active.

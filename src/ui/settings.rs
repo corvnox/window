@@ -52,11 +52,27 @@ pub enum SettingsField {
     FocusBorder,
     /// Maximum tab slot width in logical pixels (`1..=4096`).
     TabWidth,
+    /// Scrollbar mode (`hidden`, `line`, `bar`).
+    ScrollbarMode,
+    /// Minimal line thickness in logical pixels (`1..=16`).
+    ScrollbarLineWidth,
+    /// Bar track/thumb thickness in logical pixels (`3..=64`).
+    ScrollbarBarWidth,
+    /// Gap from the pane edge in logical pixels (`0..=64`).
+    ScrollbarMargin,
+    /// Minimum thumb length in logical pixels (`4..=256`).
+    ScrollbarMinThumb,
+    /// Tab label font size in logical pixels (`6..=64`).
+    TabFontSize,
+    /// Tab strip horizontal padding in logical pixels (`0..=128`).
+    TabPaddingX,
+    /// Tab strip vertical padding in logical pixels (`0..=64`).
+    TabPaddingY,
 }
 
 impl SettingsField {
     /// Every editable field in display order.
-    pub const ALL: [Self; 22] = [
+    pub const ALL: [Self; 30] = [
         Self::CellWidth,
         Self::CellHeight,
         Self::Padding,
@@ -79,6 +95,14 @@ impl SettingsField {
         Self::PaneBorder,
         Self::FocusBorder,
         Self::TabWidth,
+        Self::ScrollbarMode,
+        Self::ScrollbarLineWidth,
+        Self::ScrollbarBarWidth,
+        Self::ScrollbarMargin,
+        Self::ScrollbarMinThumb,
+        Self::TabFontSize,
+        Self::TabPaddingX,
+        Self::TabPaddingY,
     ];
 
     /// Short English row label shown in the settings modal.
@@ -107,6 +131,14 @@ impl SettingsField {
             Self::PaneBorder => "Pane border",
             Self::FocusBorder => "Focus border",
             Self::TabWidth => "Tab width",
+            Self::ScrollbarMode => "Scrollbar mode",
+            Self::ScrollbarLineWidth => "Scrollbar line width",
+            Self::ScrollbarBarWidth => "Scrollbar bar width",
+            Self::ScrollbarMargin => "Scrollbar margin",
+            Self::ScrollbarMinThumb => "Scrollbar min thumb",
+            Self::TabFontSize => "Tab font size",
+            Self::TabPaddingX => "Tab padding X",
+            Self::TabPaddingY => "Tab padding Y",
         }
     }
 }
@@ -232,6 +264,14 @@ impl SettingsState {
             SettingsField::PaneBorder => self.draft.ui.pane_border.to_string(),
             SettingsField::FocusBorder => self.draft.ui.focus_border.to_string(),
             SettingsField::TabWidth => self.draft.ui.tab_width.to_string(),
+            SettingsField::ScrollbarMode => self.draft.ui.scrollbar.mode.as_str().to_owned(),
+            SettingsField::ScrollbarLineWidth => self.draft.ui.scrollbar.line_width.to_string(),
+            SettingsField::ScrollbarBarWidth => self.draft.ui.scrollbar.bar_width.to_string(),
+            SettingsField::ScrollbarMargin => self.draft.ui.scrollbar.margin.to_string(),
+            SettingsField::ScrollbarMinThumb => self.draft.ui.scrollbar.min_thumb.to_string(),
+            SettingsField::TabFontSize => self.draft.ui.tabs.font_size.to_string(),
+            SettingsField::TabPaddingX => self.draft.ui.tabs.padding_x.to_string(),
+            SettingsField::TabPaddingY => self.draft.ui.tabs.padding_y.to_string(),
         }
     }
 
@@ -291,6 +331,28 @@ impl SettingsState {
             SettingsField::PaneBorder => bump(&mut self.draft.ui.pane_border, delta, 0, 64),
             SettingsField::FocusBorder => bump(&mut self.draft.ui.focus_border, delta, 0, 64),
             SettingsField::TabWidth => bump(&mut self.draft.ui.tab_width, delta, 1, 4096),
+            SettingsField::ScrollbarMode => {
+                if delta > 0 {
+                    self.draft.ui.scrollbar.mode = self.draft.ui.scrollbar.mode.next();
+                } else if delta < 0 {
+                    self.draft.ui.scrollbar.mode = self.draft.ui.scrollbar.mode.previous();
+                }
+            }
+            SettingsField::ScrollbarLineWidth => {
+                bump(&mut self.draft.ui.scrollbar.line_width, delta, 1, 16);
+            }
+            SettingsField::ScrollbarBarWidth => {
+                bump(&mut self.draft.ui.scrollbar.bar_width, delta, 3, 64);
+            }
+            SettingsField::ScrollbarMargin => {
+                bump(&mut self.draft.ui.scrollbar.margin, delta, 0, 64);
+            }
+            SettingsField::ScrollbarMinThumb => {
+                bump(&mut self.draft.ui.scrollbar.min_thumb, delta, 4, 256);
+            }
+            SettingsField::TabFontSize => bump(&mut self.draft.ui.tabs.font_size, delta, 6, 64),
+            SettingsField::TabPaddingX => bump(&mut self.draft.ui.tabs.padding_x, delta, 0, 128),
+            SettingsField::TabPaddingY => bump(&mut self.draft.ui.tabs.padding_y, delta, 0, 64),
         }
     }
 
@@ -343,6 +405,10 @@ impl SettingsState {
             }
             SettingsField::SidebarModule => {
                 self.draft.ui.toggle_module(ModuleId::Sidebar);
+                true
+            }
+            SettingsField::ScrollbarMode => {
+                self.draft.ui.scrollbar.mode = self.draft.ui.scrollbar.mode.next();
                 true
             }
             _ => false,
@@ -403,14 +469,17 @@ fn bump_usize(value: &mut usize, delta: i32, max: usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::{FontConfig, ThemeConfig, ThemePreset, TitlebarMode, UiConfig};
+    use crate::config::{
+        FontConfig, ScrollbarMode, ThemeConfig, ThemePreset, TitlebarMode, UiConfig,
+    };
 
-    const DEFAULT_VALUES: [&str; 22] = [
+    const DEFAULT_VALUES: [&str; 30] = [
         "8", "16", "10", "12", "true", "100%", "native", "berlin", "kitty", "true", "true",
-        "false", "false", "false", "120", "36", "10000", "28", "2", "0", "2", "180",
+        "false", "false", "false", "120", "36", "10000", "36", "2", "0", "2", "180", "line", "2",
+        "12", "2", "24", "13", "14", "5",
     ];
 
-    const BOUNDS: [(SettingsField, &str, &str); 13] = [
+    const BOUNDS: [(SettingsField, &str, &str); 20] = [
         (SettingsField::CellWidth, "1", "256"),
         (SettingsField::CellHeight, "1", "256"),
         (SettingsField::Padding, "0", "1024"),
@@ -424,6 +493,13 @@ mod tests {
         (SettingsField::PaneBorder, "0", "64"),
         (SettingsField::FocusBorder, "0", "64"),
         (SettingsField::TabWidth, "1", "4096"),
+        (SettingsField::ScrollbarLineWidth, "1", "16"),
+        (SettingsField::ScrollbarBarWidth, "3", "64"),
+        (SettingsField::ScrollbarMargin, "0", "64"),
+        (SettingsField::ScrollbarMinThumb, "4", "256"),
+        (SettingsField::TabFontSize, "6", "64"),
+        (SettingsField::TabPaddingX, "0", "128"),
+        (SettingsField::TabPaddingY, "0", "64"),
     ];
 
     fn opened(config: &WindowConfig) -> SettingsState {
@@ -449,8 +525,8 @@ mod tests {
         assert_eq!(state.current_field(), SettingsField::CellWidth);
         assert_eq!(state.value_label(), "8");
         assert_eq!(state.draft(), &WindowConfig::default());
-        assert_eq!(state.field_count(), 22);
-        assert_eq!(SettingsField::ALL.len(), 22);
+        assert_eq!(state.field_count(), 30);
+        assert_eq!(SettingsField::ALL.len(), 30);
         state.open(&WindowConfig::default());
         for (index, field) in SettingsField::ALL.into_iter().enumerate() {
             assert_eq!(state.field_at(index), field);
@@ -463,8 +539,8 @@ mod tests {
                 state.next_field();
             }
         }
-        assert_eq!(state.selected(), 21);
-        assert_eq!(state.field_at(999), SettingsField::TabWidth);
+        assert_eq!(state.selected(), 29);
+        assert_eq!(state.field_at(999), SettingsField::TabPaddingY);
     }
 
     #[test]
@@ -476,13 +552,13 @@ mod tests {
         assert_eq!(state.current_field(), SettingsField::CellHeight);
         state.previous_field();
         state.previous_field();
-        assert_eq!(state.current_field(), SettingsField::TabWidth);
+        assert_eq!(state.current_field(), SettingsField::TabPaddingY);
         state.next_field();
         assert_eq!(state.current_field(), SettingsField::CellWidth);
         state.adjust(5);
         assert_eq!(state.draft().cell_width, 13);
         state.selected = usize::MAX;
-        assert_eq!(state.current_field(), SettingsField::TabWidth);
+        assert_eq!(state.current_field(), SettingsField::TabPaddingY);
         state.next_field();
         assert_eq!(state.current_field(), SettingsField::CellWidth);
         state.close();
@@ -562,6 +638,33 @@ mod tests {
         state.decrement();
         assert_eq!(state.draft().theme.preset, ThemePreset::Berlin);
         assert_eq!(state.value_label(), "berlin");
+
+        select(&mut state, SettingsField::ScrollbarMode);
+        assert_eq!(state.value_label(), "line");
+        assert!(state.toggle());
+        assert_eq!(state.draft().ui.scrollbar.mode, ScrollbarMode::Bar);
+        assert_eq!(state.value_label(), "bar");
+        state.increment();
+        assert_eq!(state.draft().ui.scrollbar.mode, ScrollbarMode::Hidden);
+        state.decrement();
+        state.decrement();
+        assert_eq!(state.draft().ui.scrollbar.mode, ScrollbarMode::Line);
+        assert_eq!(state.value_label(), "line");
+        select(&mut state, SettingsField::ScrollbarLineWidth);
+        state.adjust(2);
+        assert_eq!(state.draft().ui.scrollbar.line_width, 4);
+        select(&mut state, SettingsField::ScrollbarMinThumb);
+        state.adjust(8);
+        assert_eq!(state.draft().ui.scrollbar.min_thumb, 32);
+        select(&mut state, SettingsField::TabFontSize);
+        state.adjust(2);
+        assert_eq!(state.draft().ui.tabs.font_size, 15);
+        select(&mut state, SettingsField::TabPaddingX);
+        state.adjust(4);
+        assert_eq!(state.draft().ui.tabs.padding_x, 18);
+        select(&mut state, SettingsField::TabPaddingY);
+        state.adjust(-2);
+        assert_eq!(state.draft().ui.tabs.padding_y, 3);
 
         let disabled = WindowConfig {
             font: FontConfig {

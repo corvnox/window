@@ -4,22 +4,24 @@
 //!
 //! Geometry adapted from the `lnn882700-code` window contribution.
 
+use crate::config::{ScrollbarConfig, ScrollbarMode};
 use crate::panes::Rect;
 use crate::ui::{Canvas, Color};
 
-const MIN_THUMB_LOGICAL: f64 = 16.0;
 const CORNER_INSET_LOGICAL: f64 = 6.0;
 const TRACK_INSET_LOGICAL: f64 = 2.0;
-const WIDTH_LOGICAL: f64 = 12.0;
+const LINE_HIT_LOGICAL: f64 = 10.0;
 
 /// Scrollbar geometry for one pane viewport.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Scrollbar {
+    mode: ScrollbarMode,
     x: u32,
     top: u32,
     width: u32,
     height: u32,
-    inset: u32,
+    rail_x: u32,
+    rail_width: u32,
     thumb_top: u32,
     thumb_height: u32,
     limit: usize,
@@ -27,10 +29,18 @@ pub struct Scrollbar {
 }
 
 impl Scrollbar {
-    /// Builds a scrollbar for `area`, hiding it without scrollback or space.
+    /// Builds a scrollbar for `area`, hiding it without scrollback, space or
+    /// when `[ui.scrollbar].mode = "hidden"`.
     #[must_use]
-    pub fn new(area: Rect, rows: usize, limit: usize, offset: usize, scale: f64) -> Option<Self> {
-        if rows == 0 || limit == 0 {
+    pub fn new(
+        area: Rect,
+        rows: usize,
+        limit: usize,
+        offset: usize,
+        scale: f64,
+        config: &ScrollbarConfig,
+    ) -> Option<Self> {
+        if rows == 0 || limit == 0 || config.mode == ScrollbarMode::Hidden {
             return None;
         }
         let scale = if scale.is_finite() && scale > 0.0 {
@@ -38,15 +48,43 @@ impl Scrollbar {
         } else {
             1.0
         };
-        let width = scaled(WIDTH_LOGICAL, scale, 8, 32);
-        let inset = scaled(TRACK_INSET_LOGICAL, scale, 1, width / 2);
-        let edge = scaled(CORNER_INSET_LOGICAL, scale, 1, area.height / 2);
-        let min_thumb = scaled(MIN_THUMB_LOGICAL, scale, 8, area.height);
-        let height = area.height.checked_sub(edge.saturating_mul(2))?;
-        if height <= min_thumb || area.width < width {
+        let bar_mode = config.mode == ScrollbarMode::Bar;
+        let logical_width = if bar_mode {
+            config.bar_width
+        } else {
+            config.line_width
+        };
+        let visual_width = scaled(f64::from(logical_width), scale, 1, 128);
+        let margin = scaled(f64::from(config.margin), scale, 0, 128);
+        if area.width < visual_width.saturating_add(margin) {
             return None;
         }
-        let x = area.x + area.width - width;
+        let edge = scaled(CORNER_INSET_LOGICAL, scale, 1, area.height / 2);
+        let height = area.height.checked_sub(edge.saturating_mul(2))?;
+        if height < 2 {
+            return None;
+        }
+        let min_thumb = scaled(f64::from(config.min_thumb), scale, 4, area.height);
+        let min_thumb = min_thumb.min(height - 1).max(1);
+        let right = area.x + area.width;
+        let (x, width, rail_x, rail_width) = if bar_mode {
+            let inset = scaled(TRACK_INSET_LOGICAL, scale, 1, (visual_width / 2).max(1));
+            let x = right - margin - visual_width;
+            (
+                x,
+                visual_width,
+                x + inset,
+                visual_width.saturating_sub(inset.saturating_mul(2)).max(1),
+            )
+        } else {
+            let hit = visual_width
+                .max(scaled(LINE_HIT_LOGICAL, scale, 6, 24))
+                .min(area.width);
+            let line_x = right - margin - visual_width;
+            let centered = line_x.saturating_sub(hit.saturating_sub(visual_width) / 2);
+            let x = centered.min(right - hit).max(area.x);
+            (x, hit, line_x, visual_width)
+        };
         let top = area.y.checked_add(edge)?;
         let total = limit as u128 + rows as u128;
         let thumb_height = ((u128::from(height) * rows as u128) / total) as u32;
@@ -57,11 +95,13 @@ impl Scrollbar {
         let thumb_top = top
             + ((u128::from(travel) * position as u128 + limit as u128 / 2) / limit as u128) as u32;
         Some(Self {
+            mode: config.mode,
             x,
             top,
             width,
             height,
-            inset,
+            rail_x,
+            rail_width,
             thumb_top,
             thumb_height,
             limit,
@@ -69,7 +109,7 @@ impl Scrollbar {
         })
     }
 
-    /// Starts a drag when `(x, y)` lies on the scrollbar.
+    /// Starts a drag when `(x, y)` lies on the scrollbar hit area.
     ///
     /// Returns the grab offset inside the thumb and an optional immediate jump
     /// when the press landed on the track outside the thumb.
@@ -110,35 +150,39 @@ impl Scrollbar {
         Some((offset as usize).min(self.limit))
     }
 
-    /// Paints the rail and thumb onto the chrome canvas.
+    /// Paints the configured rail and thumb onto the chrome canvas.
     pub fn paint(&self, canvas: &mut Canvas, background: Color, accent: Color, dragging: bool) {
-        let x = (self.x + self.inset) as f32;
+        let x = self.rail_x as f32;
         let y = self.top as f32;
-        let width = (self.width - self.inset.saturating_mul(2)) as f32;
+        let width = self.rail_width as f32;
         let height = self.height as f32;
         let radius = width / 2.0;
+        let thumb_y = self.thumb_top as f32;
+        let thumb_height = self.thumb_height as f32;
+        if self.mode == ScrollbarMode::Line {
+            let thumb = accent.with_alpha(if dragging { 255 } else { 200 });
+            canvas.rounded_rect(x, thumb_y, width, thumb_height, radius, thumb);
+            return;
+        }
         let track = background.mix(accent, 26).with_alpha(150);
         let thumb = background
             .mix(accent, if dragging { 100 } else { 72 })
             .with_alpha(235);
         canvas.rounded_rect(x, y, width, height, radius, track);
-        canvas.rounded_rect(
-            x,
-            self.thumb_top as f32,
-            width,
-            self.thumb_height as f32,
-            radius,
-            thumb,
-        );
+        canvas.rounded_rect(x, thumb_y, width, thumb_height, radius, thumb);
     }
 }
 
 fn scaled(logical: f64, scale: f64, min: u32, max: u32) -> u32 {
+    let max = max.max(min);
+    if !logical.is_finite() || logical <= 0.0 || scale <= 0.0 {
+        return min;
+    }
     let value = (logical * scale).round();
-    if value.is_finite() && value >= 1.0 {
-        (value.min(f64::from(max)) as u32).max(min.min(max))
+    if value.is_finite() {
+        (value.min(f64::from(max)) as u32).max(min)
     } else {
-        min.min(max).max(1)
+        min
     }
 }
 
@@ -146,8 +190,23 @@ fn scaled(logical: f64, scale: f64, min: u32, max: u32) -> u32 {
 mod tests {
     use super::*;
 
+    fn config(mode: ScrollbarMode) -> ScrollbarConfig {
+        ScrollbarConfig {
+            mode,
+            ..ScrollbarConfig::default()
+        }
+    }
+
     fn bar(offset: usize) -> Scrollbar {
-        Scrollbar::new(Rect::new(100, 50, 480, 300), 24, 100, offset, 1.0).expect("scrollbar")
+        Scrollbar::new(
+            Rect::new(100, 50, 480, 300),
+            24,
+            100,
+            offset,
+            1.0,
+            &config(ScrollbarMode::Bar),
+        )
+        .expect("scrollbar")
     }
 
     #[test]
@@ -178,27 +237,88 @@ mod tests {
     }
 
     #[test]
-    fn scrollbar_hidden_without_history_or_space() {
-        assert!(Scrollbar::new(Rect::new(0, 0, 480, 300), 24, 0, 0, 1.0).is_none());
-        assert!(Scrollbar::new(Rect::new(0, 0, 1, 1), 24, 100, 0, 1.0).is_none());
-        assert!(Scrollbar::new(Rect::new(0, 0, 480, 300), 0, 100, 0, 1.0).is_none());
+    fn scrollbar_hidden_without_history_space_or_hidden_mode() {
+        let rect = Rect::new(0, 0, 480, 300);
+        assert!(Scrollbar::new(rect, 24, 0, 0, 1.0, &config(ScrollbarMode::Line)).is_none());
+        assert!(
+            Scrollbar::new(
+                Rect::new(0, 0, 1, 1),
+                24,
+                100,
+                0,
+                1.0,
+                &config(ScrollbarMode::Line)
+            )
+            .is_none()
+        );
+        assert!(Scrollbar::new(rect, 0, 100, 0, 1.0, &config(ScrollbarMode::Line)).is_none());
+        assert!(Scrollbar::new(rect, 24, 100, 0, 1.0, &config(ScrollbarMode::Hidden)).is_none());
+    }
+
+    #[test]
+    fn default_line_is_minimal_with_wider_hit_target() {
+        let line = Scrollbar::new(
+            Rect::new(100, 50, 480, 300),
+            24,
+            100,
+            0,
+            1.0,
+            &ScrollbarConfig::default(),
+        )
+        .expect("line");
+        assert!(line.width > line.rail_width);
+        assert_eq!(line.rail_width, 2);
+        assert_eq!(line.rail_x + line.rail_width, 100 + 480 - 2);
+        assert!(
+            line.begin_drag(f64::from(line.x + 1), f64::from(line.top))
+                .is_some()
+        );
+    }
+
+    #[test]
+    fn custom_geometry_scales_with_scale_and_config() {
+        let mut cfg = config(ScrollbarMode::Bar);
+        cfg.bar_width = 20;
+        cfg.margin = 10;
+        cfg.min_thumb = 40;
+        let bar = Scrollbar::new(Rect::new(100, 50, 480, 300), 24, 100, 0, 1.0, &cfg).expect("bar");
+        assert_eq!(bar.width, 20);
+        assert_eq!(bar.rail_x + bar.rail_width, 100 + 480 - 10 - 2);
+        assert!(bar.thumb_height >= 40);
     }
 
     #[test]
     fn paint_draws_inside_pane_gutter_only() {
-        let bar = bar(0);
-        let mut canvas = Canvas::new(640, 400);
-        bar.paint(
-            &mut canvas,
-            Color::rgb(21, 21, 33),
-            Color::rgb(196, 167, 231),
-            false,
-        );
-        assert_eq!(canvas.pixel(0, 0), Some(Color::TRANSPARENT));
-        assert_eq!(canvas.pixel(bar.x - 1, bar.top), Some(Color::TRANSPARENT));
-        assert_ne!(
-            canvas.pixel(bar.x + bar.inset, bar.thumb_top),
-            Some(Color::TRANSPARENT)
-        );
+        for (mode, expect_track) in [(ScrollbarMode::Line, false), (ScrollbarMode::Bar, true)] {
+            let bar = Scrollbar::new(Rect::new(100, 50, 480, 300), 24, 100, 0, 1.0, &config(mode))
+                .expect("bar");
+            let mut canvas = Canvas::new(640, 400);
+            bar.paint(
+                &mut canvas,
+                Color::rgb(21, 21, 33),
+                Color::rgb(196, 167, 231),
+                false,
+            );
+            assert_eq!(canvas.pixel(0, 0), Some(Color::TRANSPARENT));
+            assert_eq!(
+                canvas.pixel(bar.rail_x - 1, bar.top),
+                Some(Color::TRANSPARENT)
+            );
+            assert_ne!(
+                canvas.pixel(bar.rail_x + bar.rail_width / 2, bar.thumb_top),
+                Some(Color::TRANSPARENT)
+            );
+            if expect_track {
+                assert_ne!(
+                    canvas.pixel(bar.rail_x + bar.rail_width / 2, bar.top),
+                    Some(Color::TRANSPARENT)
+                );
+            } else {
+                assert_eq!(
+                    canvas.pixel(bar.rail_x + bar.rail_width / 2, bar.top),
+                    Some(Color::TRANSPARENT)
+                );
+            }
+        }
     }
 }

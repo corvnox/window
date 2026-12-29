@@ -11,7 +11,7 @@
 //! `initial_cols`, `initial_rows`, `title`, `scrollback_lines`,
 //! `titlebar_mode`, `opacity`, the deprecated `use_system_font` alias, and the
 //! `[font]` (`size`, `use_system`, `family`, `path`), `[ui]` (including `skin`
-//! and `[ui.modules]`), `[theme]` and `[clipboard]` (`osc52_write`,
+//! `[ui.modules]`, `[ui.scrollbar]` and `[ui.tabs]`), `[theme]` and `[clipboard]` (`osc52_write`,
 //! `osc52_read`, `copy_on_select`, `right_click_paste`, all default `false`)
 //! tables. User-defined declarative skins
 //! are loaded as top-level `*.toml` files from `$XDG_CONFIG_HOME/corvnox/skins`
@@ -38,7 +38,9 @@ pub use skin::{
     load_default_registry, load_registry_from_dir, parse_skin, resolve_skin,
 };
 pub use theme::{ThemeConfig, ThemePreset};
-pub use ui::{FontConfig, ModuleConfig, TitlebarMode, UiConfig};
+pub use ui::{
+    FontConfig, ModuleConfig, ScrollbarConfig, ScrollbarMode, TabsConfig, TitlebarMode, UiConfig,
+};
 
 /// Configuration load/parse/validation failure.
 #[derive(Debug)]
@@ -192,6 +194,23 @@ impl WindowConfig {
             ("ui.pane_border", self.ui.pane_border, 0, 64),
             ("ui.focus_border", self.ui.focus_border, 0, 64),
             ("ui.tab_width", self.ui.tab_width, 1, 4096),
+            (
+                "ui.scrollbar.line_width",
+                self.ui.scrollbar.line_width,
+                1,
+                16,
+            ),
+            ("ui.scrollbar.bar_width", self.ui.scrollbar.bar_width, 3, 64),
+            ("ui.scrollbar.margin", self.ui.scrollbar.margin, 0, 64),
+            (
+                "ui.scrollbar.min_thumb",
+                self.ui.scrollbar.min_thumb,
+                4,
+                256,
+            ),
+            ("ui.tabs.font_size", self.ui.tabs.font_size, 6, 64),
+            ("ui.tabs.padding_x", self.ui.tabs.padding_x, 0, 128),
+            ("ui.tabs.padding_y", self.ui.tabs.padding_y, 0, 64),
         ] {
             if value < min || value > max {
                 return Err(ConfigError::new(format!(
@@ -312,7 +331,7 @@ mod tests {
         assert_eq!(cfg.cell_width, 8);
         assert_eq!(cfg.padding, 10);
         assert!(!cfg.ui.focus_ring);
-        assert_eq!(cfg.ui.tab_bar_height, 28);
+        assert_eq!(cfg.ui.tab_bar_height, 36);
         assert_eq!(cfg.theme.preset, ThemePreset::Berlin);
         assert_eq!(cfg.theme.background, "#000000");
         assert_eq!(cfg.theme.foreground, "#cccccc");
@@ -522,6 +541,59 @@ mod tests {
         for opacity in [0.2, 0.5, 1.0] {
             let cfg = WindowConfig::parse(&format!("opacity = {opacity}\n")).expect("opacity");
             assert!((cfg.opacity - opacity).abs() < 1.0e-6);
+        }
+    }
+
+    #[test]
+    fn tabs_defaults_parse_and_validate() {
+        let defaults = WindowConfig::default();
+        assert_eq!(defaults.ui.tabs.font_size, 13);
+        assert_eq!(defaults.ui.tabs.padding_x, 14);
+        assert_eq!(defaults.ui.tabs.padding_y, 5);
+        let parsed =
+            WindowConfig::parse("[ui.tabs]\nfont_size = 18\npadding_x = 16\npadding_y = 6\n")
+                .expect("tabs config");
+        assert_eq!(parsed.ui.tabs.font_size, 18);
+        assert_eq!(parsed.ui.tabs.padding_x, 16);
+        assert_eq!(parsed.ui.tabs.padding_y, 6);
+        for bad in [
+            "[ui.tabs]\nfont_size = 5\n",
+            "[ui.tabs]\nfont_size = 65\n",
+            "[ui.tabs]\npadding_x = 129\n",
+            "[ui.tabs]\npadding_y = 65\n",
+        ] {
+            assert!(WindowConfig::parse(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn scrollbar_defaults_parse_and_validate() {
+        let defaults = WindowConfig::default();
+        assert_eq!(defaults.ui.scrollbar.mode, ScrollbarMode::Line);
+        assert_eq!(defaults.ui.scrollbar.line_width, 2);
+        assert_eq!(defaults.ui.scrollbar.bar_width, 12);
+        assert_eq!(defaults.ui.scrollbar.margin, 2);
+        assert_eq!(defaults.ui.scrollbar.min_thumb, 24);
+        let parsed = WindowConfig::parse(
+            "[ui.scrollbar]\nmode = \"hidden\"\nline_width = 5\nbar_width = 16\nmargin = 4\nmin_thumb = 32\n",
+        )
+        .expect("scrollbar config");
+        assert_eq!(parsed.ui.scrollbar.mode, ScrollbarMode::Hidden);
+        assert_eq!(parsed.ui.scrollbar.line_width, 5);
+        assert_eq!(parsed.ui.scrollbar.bar_width, 16);
+        assert_eq!(parsed.ui.scrollbar.margin, 4);
+        assert_eq!(parsed.ui.scrollbar.min_thumb, 32);
+        assert!(WindowConfig::parse("[ui.scrollbar]\nmode = \"weird\"\n").is_err());
+        for bad in [
+            "[ui.scrollbar]\nline_width = 0\n",
+            "[ui.scrollbar]\nline_width = 17\n",
+            "[ui.scrollbar]\nbar_width = 2\n",
+            "[ui.scrollbar]\nbar_width = 65\n",
+            "[ui.scrollbar]\nmargin = 65\n",
+            "[ui.scrollbar]\nmin_thumb = 3\n",
+            "[ui.scrollbar]\nmin_thumb = 257\n",
+        ] {
+            assert!(WindowConfig::parse(bad).is_err(), "{bad}");
         }
     }
 
