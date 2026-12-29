@@ -6,10 +6,12 @@
 //! [`OverlayOutcome`] that the event loop applies (dispatch an action or apply
 //! a committed config). Rendering and window effects stay in the app layer.
 
+use crate::clipboard::PasteRisk;
 use crate::config::WindowConfig;
 use crate::input::{Action, UiKey};
 
 use super::palette::PaletteState;
+use super::paste_confirm::PasteConfirmState;
 use super::settings::SettingsState;
 
 /// What the event loop should do after an overlay key press.
@@ -27,19 +29,23 @@ pub enum OverlayOutcome {
     ApplyAction(Action),
     /// Commit the settings draft and apply it live.
     ApplyConfig(WindowConfig),
+    /// Confirmed unsafe paste: send this clipboard text to the active PTY.
+    ConfirmPaste(String),
 }
 
-/// Command palette and settings modal state for one window.
+/// Command palette, settings and paste-confirmation modal state.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct OverlayState {
     /// Command palette model.
     pub palette: PaletteState,
     /// Settings modal model.
     pub settings: SettingsState,
+    /// Unsafe-paste confirmation modal model.
+    pub paste: PasteConfirmState,
 }
 
 impl OverlayState {
-    /// Creates both overlays closed.
+    /// Creates all overlays closed.
     #[must_use]
     pub fn new() -> Self {
         Self::default()
@@ -48,7 +54,7 @@ impl OverlayState {
     /// Whether any overlay is open and should receive keyboard input.
     #[must_use]
     pub fn is_open(&self) -> bool {
-        self.palette.is_open() || self.settings.is_open()
+        self.palette.is_open() || self.settings.is_open() || self.paste.is_open()
     }
 
     /// Whether the command palette is visible.
@@ -63,8 +69,22 @@ impl OverlayState {
         self.settings.is_open()
     }
 
+    /// Whether the unsafe-paste confirmation modal is visible.
+    #[must_use]
+    pub fn paste_open(&self) -> bool {
+        self.paste.is_open()
+    }
+
+    /// Opens the unsafe-paste confirmation modal, closing other overlays.
+    pub fn open_paste_confirm(&mut self, text: String, risk: PasteRisk) {
+        self.palette.close();
+        self.settings.close();
+        self.paste.open(text, risk);
+    }
+
     /// Opens or closes the palette, closing the settings modal first.
     pub fn toggle_palette(&mut self) {
+        self.paste.cancel();
         if self.settings.is_open() {
             self.settings.close();
         }
@@ -82,6 +102,7 @@ impl OverlayState {
     /// Opens or closes the settings modal with an explicit skin cycling list
     /// (built-ins first, then custom skins); closing ignores the list.
     pub fn toggle_settings_with_skins(&mut self, config: &WindowConfig, skins: &[String]) {
+        self.paste.cancel();
         if self.settings.is_open() {
             self.settings.close();
         } else {
@@ -90,14 +111,18 @@ impl OverlayState {
         }
     }
 
-    /// Closes both overlays.
+    /// Closes every overlay.
     pub fn close_all(&mut self) {
         self.palette.close();
         self.settings.close();
+        self.paste.cancel();
     }
 
     /// Routes a logical key to the open overlay.
     pub fn handle_key(&mut self, key: UiKey) -> OverlayOutcome {
+        if self.paste.is_open() {
+            return self.handle_paste_key(key);
+        }
         if self.palette.is_open() {
             return self.handle_palette_key(key);
         }
@@ -105,6 +130,20 @@ impl OverlayState {
             return self.handle_settings_key(key);
         }
         OverlayOutcome::Ignored
+    }
+
+    fn handle_paste_key(&mut self, key: UiKey) -> OverlayOutcome {
+        match key {
+            UiKey::Enter | UiKey::Char('y' | 'Y') => match self.paste.take() {
+                Some(text) => OverlayOutcome::ConfirmPaste(text),
+                None => OverlayOutcome::Handled,
+            },
+            UiKey::Escape | UiKey::Char('n' | 'N') => {
+                self.paste.cancel();
+                OverlayOutcome::Handled
+            }
+            _ => OverlayOutcome::Handled,
+        }
     }
 
     fn handle_palette_key(&mut self, key: UiKey) -> OverlayOutcome {
@@ -222,6 +261,64 @@ mod tests {
         assert!(overlay.palette_open());
         overlay.handle_key(UiKey::Escape);
         assert!(!overlay.palette_open());
+    }
+
+    #[test]
+    fn paste_confirmation_enter_or_y_confirms_and_esc_or_n_cancels() {
+        let risk = PasteRisk::assess("a\nb");
+        let mut overlay = OverlayState::new();
+        overlay.open_paste_confirm("a\nb".to_owned(), risk);
+        assert!(overlay.paste_open());
+        assert!(overlay.is_open());
+        assert_eq!(
+            overlay.handle_key(UiKey::Char('x')),
+            OverlayOutcome::Handled
+        );
+        assert!(overlay.paste_open());
+        assert_eq!(
+            overlay.handle_key(UiKey::Enter),
+            OverlayOutcome::ConfirmPaste("a\nb".to_owned())
+        );
+        assert!(!overlay.paste_open());
+
+        overlay.open_paste_confirm("a\rb".to_owned(), PasteRisk::assess("a\rb"));
+        assert_eq!(
+            overlay.handle_key(UiKey::Char('y')),
+            OverlayOutcome::ConfirmPaste("a\rb".to_owned())
+        );
+        overlay.open_paste_confirm("\u{1b}".to_owned(), PasteRisk::assess("\u{1b}"));
+        assert_eq!(overlay.handle_key(UiKey::Escape), OverlayOutcome::Handled);
+        assert!(!overlay.paste_open());
+        overlay.open_paste_confirm("x\ny".to_owned(), PasteRisk::assess("x\ny"));
+        assert_eq!(
+            overlay.handle_key(UiKey::Char('n')),
+            OverlayOutcome::Handled
+        );
+        assert!(!overlay.paste_open());
+        overlay.open_paste_confirm("x\ny".to_owned(), PasteRisk::assess("x\ny"));
+        assert_eq!(
+            overlay.handle_key(UiKey::Char('Y')),
+            OverlayOutcome::ConfirmPaste("x\ny".to_owned())
+        );
+    }
+
+    #[test]
+    fn paste_confirmation_is_exclusive_with_palette_and_settings() {
+        let config = WindowConfig::default();
+        let risk = PasteRisk::assess("a\nb");
+        let mut overlay = OverlayState::new();
+        overlay.toggle_palette();
+        overlay.open_paste_confirm("a\nb".to_owned(), risk);
+        assert!(overlay.paste_open());
+        assert!(!overlay.palette_open());
+        overlay.toggle_settings(&config);
+        assert!(overlay.settings_open());
+        assert!(!overlay.paste_open());
+        overlay.open_paste_confirm("a\nb".to_owned(), risk);
+        assert!(overlay.paste_open());
+        assert!(!overlay.settings_open());
+        overlay.close_all();
+        assert!(!overlay.is_open());
     }
 
     #[test]

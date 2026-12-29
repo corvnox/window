@@ -4,26 +4,30 @@
 
 mod a11y;
 mod config;
+mod events;
 mod graphics;
 mod ids;
 mod input;
 mod paint;
 mod pane_frame;
+mod paste_paint;
 mod render;
 mod skin;
+mod viewport;
 
 use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use corvnox_graphics::GraphicsStore;
 use corvnox_input::{KeyEvent, MouseButton as TerminalButton, MouseEvent, MouseEventKind};
-use corvnox_kernel::{CoreEvent, Screen};
+use corvnox_kernel::{CoreEvent, GraphicsEvent, Screen, ShellMarkKind};
 use corvnox_render::{CellMetrics, SoftwareRenderer, Surface};
 use winit::dpi::PhysicalPosition;
-use winit::window::{Fullscreen, Window};
+use winit::window::{Fullscreen, UserAttentionType, Window};
 
-use crate::clipboard::Clipboard;
+use crate::clipboard::{Clipboard, PasteRisk};
 use crate::config::{ModuleId, SkinRegistry, WindowConfig};
 use crate::error::WindowError;
 use crate::fonts_bridge::WindowGlyphs;
@@ -35,6 +39,9 @@ use crate::ui::{
     Canvas, ChromeGeometry, OverlayState, ScreenSource, Selection, TitlebarButton, UiFont, UiTheme,
 };
 
+/// Recent PTY/input activity keeps the short poll interval alive.
+const RECENT_ACTIVITY_WINDOW: Duration = Duration::from_millis(250);
+
 pub(crate) use config::metrics_and_glyphs;
 pub(crate) use graphics::{handle_kernel_event, new_store};
 pub(crate) use skin::load_skins;
@@ -44,10 +51,13 @@ struct Tab {
     sessions: HashMap<PaneId, SessionBridge>,
     next_pane: u64,
     title: String,
+    title_from_event: bool,
     selection: Selection,
     selection_pane: PaneId,
     surfaces: HashMap<PaneId, Surface>,
     graphics: HashMap<PaneId, GraphicsStore>,
+    scrollbacks: HashMap<PaneId, usize>,
+    events: events::TabEvents,
     dirty_panes: HashSet<PaneId>,
     surfaces_dirty: bool,
 }
@@ -64,10 +74,13 @@ impl Tab {
             sessions,
             next_pane: 2,
             title,
+            title_from_event: false,
             selection: Selection::new(),
             selection_pane: id,
             surfaces: HashMap::new(),
             graphics,
+            scrollbacks: HashMap::new(),
+            events: events::TabEvents::default(),
             dirty_panes: HashSet::new(),
             surfaces_dirty: true,
         }
@@ -138,6 +151,7 @@ pub struct AppState {
     clipboard: Clipboard,
     cursor: PhysicalPosition<f64>,
     config: WindowConfig,
+    config_path: Option<PathBuf>,
     skins: SkinRegistry,
     overlays: OverlayState,
     titlebar_hover: Option<TitlebarButton>,
@@ -153,6 +167,7 @@ pub struct AppState {
     pub frames: u64,
     /// Exit once the shell/child exits.
     pub should_exit: bool,
+    last_activity: Option<Instant>,
     fullscreen: bool,
     smoke: bool,
     smoke_started: Instant,
@@ -211,6 +226,7 @@ impl AppState {
             clipboard: Clipboard::new(),
             cursor: PhysicalPosition::new(0.0, 0.0),
             config,
+            config_path: None,
             skins,
             overlays: OverlayState::new(),
             titlebar_hover: None,
@@ -223,6 +239,7 @@ impl AppState {
             dirty: true,
             frames: 0,
             should_exit: false,
+            last_activity: Some(Instant::now()),
             fullscreen: false,
             smoke,
             smoke_started: Instant::now(),
@@ -241,21 +258,109 @@ impl AppState {
     }
 
     fn refresh_title(&self) {
-        let title = window_title_for(
-            &self.config.title,
-            self.tabs.len(),
-            self.active_tab().title.as_str(),
-        );
-        self.window.set_title(&title);
+        self.window.set_title(&self.window_title());
     }
 
     /// Title shown on the window and in the custom titlebar/accessibility tree.
     fn window_title(&self) -> String {
+        let tab = self.active_tab();
         window_title_for(
             &self.config.title,
             self.tabs.len(),
-            self.active_tab().title.as_str(),
+            tab.title.as_str(),
+            tab.title_from_event,
         )
+    }
+
+    /// Sets the config file persisted by settings-modal commits.
+    ///
+    /// `None` disables persistence (used by tests and environments without a
+    /// config path); the host sets an explicit or default path at startup.
+    pub fn set_config_path(&mut self, path: Option<PathBuf>) {
+        self.config_path = path;
+    }
+
+    /// Config file path used for settings persistence, if any.
+    #[must_use]
+    pub fn config_path(&self) -> Option<&Path> {
+        self.config_path.as_deref()
+    }
+
+    /// Persists a committed config when a real config path is in use; write
+    /// failures are logged and keep the previous file intact.
+    fn persist_config(&self, config: &WindowConfig) {
+        let Some(path) = self.config_path.as_deref() else {
+            return;
+        };
+        if let Err(error) = crate::config::save_atomic(path, config) {
+            eprintln!("window: could not save config: {error}");
+        }
+    }
+
+    fn active_pane_events(&self) -> Option<&events::PaneEvents> {
+        let tab = self.active_tab();
+        tab.events.pane(tab.layout.active())
+    }
+
+    /// Latest sanitized working directory reported by the active pane.
+    #[must_use]
+    pub fn active_cwd(&self) -> Option<&str> {
+        self.active_pane_events()
+            .and_then(|events| events.cwd.as_deref())
+    }
+
+    /// Active progress report `(state, percent)` for the active pane.
+    #[must_use]
+    pub fn active_progress(&self) -> Option<(u8, Option<u8>)> {
+        self.active_pane_events()
+            .and_then(|events| events.progress)
+            .map(|progress| (progress.state, progress.percent))
+    }
+
+    /// Latest shell mark and exit code for the active pane.
+    #[must_use]
+    pub fn active_shell_mark(&self) -> Option<(ShellMarkKind, Option<i32>)> {
+        self.active_pane_events()
+            .and_then(|events| events.shell_mark)
+            .map(|mark| (mark.kind, mark.exit_code))
+    }
+
+    /// Latest sanitized hyperlink target for the active pane (never auto-opened).
+    #[must_use]
+    pub fn active_hyperlink(&self) -> Option<&str> {
+        self.active_pane_events()
+            .and_then(|events| events.hyperlink.as_deref())
+    }
+
+    /// Latest bounded notification for the active tab.
+    #[must_use]
+    pub fn active_notification(&self) -> Option<&str> {
+        self.active_tab().events.notification()
+    }
+
+    /// Whether the active tab has a pending bell attention indicator.
+    #[must_use]
+    pub fn attention_requested(&self) -> bool {
+        self.active_tab().events.attention()
+    }
+
+    fn touch_activity(&mut self) {
+        self.last_activity = Some(Instant::now());
+    }
+
+    /// Whether a pane/input activity occurred within the short-poll window.
+    #[must_use]
+    pub fn recently_active(&self, now: Instant) -> bool {
+        self.last_activity.is_some_and(|activity| {
+            now.checked_duration_since(activity)
+                .is_some_and(|elapsed| elapsed <= RECENT_ACTIVITY_WINDOW)
+        })
+    }
+
+    fn clear_active_attention(&mut self) {
+        if self.active_tab_mut().events.clear_attention() {
+            self.window.request_user_attention(None);
+        }
     }
 
     fn resize_all(&mut self, width: u32, height: u32) -> Result<(), WindowError> {
@@ -266,6 +371,7 @@ impl AppState {
         for tab in &mut self.tabs {
             resize_tab(tab, metrics, &chrome, content.width, content.height)?;
         }
+        self.touch_activity();
         self.dirty = true;
         Ok(())
     }
@@ -277,9 +383,11 @@ impl AppState {
 
     /// Sends a mapped key event to the active pane session.
     pub fn send_key(&mut self, event: &KeyEvent) -> Result<(), WindowError> {
+        self.reset_active_scroll();
         self.active_tab_mut()
             .active_session_mut()?
             .send_key(event)?;
+        self.touch_activity();
         self.dirty = true;
         Ok(())
     }
@@ -330,6 +438,7 @@ impl AppState {
             }
             (reported, changed)
         };
+        self.touch_activity();
         if changed {
             let tab = self.active_tab_mut();
             let active = tab.layout.active();
@@ -374,9 +483,11 @@ impl AppState {
 
     /// Sends IME committed text to the active pane session.
     pub fn send_ime_commit(&mut self, text: &str) -> Result<(), WindowError> {
+        self.reset_active_scroll();
         self.active_tab_mut()
             .active_session_mut()?
             .send_ime_commit(text)?;
+        self.touch_activity();
         self.dirty = true;
         Ok(())
     }
@@ -387,7 +498,14 @@ impl AppState {
             for session in tab.sessions.values_mut() {
                 let _ = session.send_focus(focused)?;
             }
+            if focused {
+                tab.events.clear_attention();
+            }
         }
+        if focused {
+            self.window.request_user_attention(None);
+        }
+        self.touch_activity();
         self.dirty = true;
         Ok(())
     }
@@ -401,11 +519,13 @@ impl AppState {
             Action::CloseTab => self.close_tab()?,
             Action::NextTab => {
                 self.active = (self.active + 1) % self.tabs.len();
+                self.clear_active_attention();
                 self.refresh_title();
                 self.dirty = true;
             }
             Action::PreviousTab => {
                 self.active = (self.active + self.tabs.len() - 1) % self.tabs.len();
+                self.clear_active_attention();
                 self.refresh_title();
                 self.dirty = true;
             }
@@ -471,6 +591,7 @@ impl AppState {
         self.tabs
             .push(Tab::new(session, format!("Tab {}", self.tabs.len() + 1)));
         self.active = self.tabs.len() - 1;
+        self.touch_activity();
         self.refresh_title();
         self.dirty = true;
         Ok(())
@@ -524,6 +645,7 @@ impl AppState {
             }
         }
         tab.mark_all_dirty();
+        self.touch_activity();
         self.dirty = true;
         Ok(())
     }
@@ -539,6 +661,8 @@ impl AppState {
             tab.sessions.remove(&active);
             tab.surfaces.remove(&active);
             tab.graphics.remove(&active);
+            tab.scrollbacks.remove(&active);
+            tab.events.remove_pane(active);
             tab.dirty_panes.remove(&active);
             tab.layout
                 .set_active(next_active)
@@ -552,6 +676,7 @@ impl AppState {
                 }
             }
             tab.mark_all_dirty();
+            self.touch_activity();
             self.dirty = true;
             Ok(())
         } else {
@@ -575,9 +700,24 @@ impl AppState {
             .clipboard
             .paste_text()
             .map_err(|error| WindowError::Io(error.to_string()))?;
+        let risk = PasteRisk::assess(&text);
+        if risk.requires_confirmation() {
+            self.overlays.open_paste_confirm(text, risk);
+            self.dirty = true;
+            return Ok(());
+        }
+        self.send_paste_text(&text)
+    }
+
+    /// Sends clipboard text to the active pane session (after paste checks).
+    pub(super) fn send_paste_text(&mut self, text: &str) -> Result<(), WindowError> {
+        self.reset_active_scroll();
         self.active_tab_mut()
             .active_session_mut()?
-            .send_paste(&text)
+            .send_paste(text)?;
+        self.touch_activity();
+        self.dirty = true;
+        Ok(())
     }
 
     fn set_zoom(&mut self, level: u8) -> Result<(), WindowError> {
@@ -597,52 +737,113 @@ impl AppState {
         let single_tab = self.tabs.len() == 1;
         let mut exited_single = false;
         let mut changed = false;
+        let mut title_changed = false;
+        let clipboard_config = self.config.clipboard;
         let cell_width = self.metrics.cell_width();
         let cell_height = self.metrics.cell_height();
-        for tab in &mut self.tabs {
-            let single_pane = tab.sessions.len() == 1;
-            for store in tab.graphics.values_mut() {
-                store.set_cell_size(cell_width, cell_height);
-            }
-            for (id, session) in tab.sessions.iter_mut() {
-                let report = session.pump()?;
-                if report.output_bytes > 0
-                    || report.replies_queued > 0
-                    || report.input_bytes_written > 0
-                {
-                    tab.dirty_panes.insert(*id);
-                    changed = true;
+        {
+            let tabs = &mut self.tabs;
+            let clipboard = &mut self.clipboard;
+            let window = &self.window;
+            for tab in tabs {
+                let single_pane = tab.sessions.len() == 1;
+                for store in tab.graphics.values_mut() {
+                    store.set_cell_size(cell_width, cell_height);
                 }
-                let events = session.pane_mut().take_events();
-                let mut graphics_changed = false;
-                let mut replies = Vec::new();
-                for event in events {
-                    match event {
-                        CoreEvent::Graphics(event) => {
-                            let store = tab.graphics.entry(*id).or_insert_with(new_store);
-                            let outcome =
-                                handle_kernel_event(store, event, cell_width, cell_height);
-                            graphics_changed |= outcome.changed;
-                            replies.extend(outcome.replies);
+                for (id, session) in tab.sessions.iter_mut() {
+                    let report = session.pump()?;
+                    if report.output_bytes > 0
+                        || report.replies_queued > 0
+                        || report.input_bytes_written > 0
+                    {
+                        tab.dirty_panes.insert(*id);
+                        changed = true;
+                    }
+                    let events = session.pane_mut().take_events();
+                    let mut graphics_changed = false;
+                    let mut replies = Vec::new();
+                    for event in events {
+                        match event {
+                            CoreEvent::Graphics(event) => {
+                                let is_clear = matches!(event, GraphicsEvent::Clear);
+                                let store = tab.graphics.entry(*id).or_insert_with(new_store);
+                                let outcome =
+                                    handle_kernel_event(store, event, cell_width, cell_height);
+                                graphics_changed |= outcome.changed;
+                                replies.extend(outcome.replies);
+                                if is_clear && tab.scrollbacks.remove(id).is_some() {
+                                    tab.dirty_panes.insert(*id);
+                                    changed = true;
+                                }
+                            }
+                            CoreEvent::Scroll { delta_rows } => {
+                                let store = tab.graphics.entry(*id).or_insert_with(new_store);
+                                graphics_changed |= store.scroll(delta_rows);
+                                let max = session.pane().terminal().screen().scrollback_len();
+                                if viewport::adjust_pane_offset(
+                                    &mut tab.scrollbacks,
+                                    *id,
+                                    delta_rows,
+                                    max,
+                                ) {
+                                    tab.dirty_panes.insert(*id);
+                                    changed = true;
+                                }
+                            }
+                            other => {
+                                let event_report = events::apply_event(
+                                    &mut tab.events,
+                                    *id,
+                                    other,
+                                    clipboard_config,
+                                );
+                                if let Some(title) = event_report.title {
+                                    let different = tab.title != title || !tab.title_from_event;
+                                    tab.title = title;
+                                    tab.title_from_event = true;
+                                    if different {
+                                        title_changed = true;
+                                        changed = true;
+                                    }
+                                }
+                                if event_report.dirty {
+                                    tab.dirty_panes.insert(*id);
+                                    changed = true;
+                                }
+                                for effect in event_report.effects {
+                                    match effect {
+                                        events::EventEffect::WriteClipboard(text) => {
+                                            if let Err(error) = clipboard.copy_text(&text) {
+                                                eprintln!("window: OSC 52 write failed: {error}");
+                                            }
+                                        }
+                                        events::EventEffect::Reply(bytes) => replies.push(bytes),
+                                        events::EventEffect::RequestAttention => {
+                                            window.request_user_attention(Some(
+                                                UserAttentionType::Informational,
+                                            ));
+                                        }
+                                    }
+                                }
+                            }
                         }
-                        CoreEvent::Scroll { delta_rows } => {
-                            let store = tab.graphics.entry(*id).or_insert_with(new_store);
-                            graphics_changed |= store.scroll(delta_rows);
-                        }
-                        _ => {}
+                    }
+                    for reply in replies {
+                        session.send_protocol_reply(&reply)?;
+                    }
+                    if graphics_changed {
+                        tab.dirty_panes.insert(*id);
+                        changed = true;
+                    }
+                    if single_tab && single_pane && session.pane().is_eof() && report.exit.is_some()
+                    {
+                        exited_single = true;
                     }
                 }
-                for reply in replies {
-                    session.send_protocol_reply(&reply)?;
-                }
-                if graphics_changed {
-                    tab.dirty_panes.insert(*id);
-                    changed = true;
-                }
-                if single_tab && single_pane && session.pane().is_eof() && report.exit.is_some() {
-                    exited_single = true;
-                }
             }
+        }
+        if title_changed {
+            self.refresh_title();
         }
         if exited_single && (!self.smoke || self.smoke_seen) {
             self.should_exit = true;
@@ -656,6 +857,9 @@ impl AppState {
             if seen {
                 self.smoke_seen = true;
             }
+        }
+        if changed {
+            self.last_activity = Some(Instant::now());
         }
         if changed || (self.smoke && self.frames < 2) {
             self.dirty = true;
@@ -693,9 +897,16 @@ impl AppState {
     }
 }
 
-fn window_title_for(base: &str, tab_count: usize, active_title: &str) -> String {
+fn window_title_for(
+    base: &str,
+    tab_count: usize,
+    active_title: &str,
+    active_title_from_event: bool,
+) -> String {
     if tab_count > 1 {
         format!("{base} - {active_title}")
+    } else if active_title_from_event {
+        active_title.to_owned()
     } else {
         base.to_owned()
     }
@@ -831,8 +1042,16 @@ mod tests {
     }
 
     #[test]
-    fn window_title_includes_active_tab_only_when_multiple_tabs() {
-        assert_eq!(window_title_for("Corvnox", 1, "Tab 1"), "Corvnox");
-        assert_eq!(window_title_for("Corvnox", 2, "Tab 2"), "Corvnox - Tab 2");
+    fn window_title_tracks_active_tab_and_single_tab_kernel_title() {
+        assert_eq!(window_title_for("Corvnox", 1, "Tab 1", false), "Corvnox");
+        assert_eq!(window_title_for("Corvnox", 1, "bash", true), "bash");
+        assert_eq!(
+            window_title_for("Corvnox", 2, "Tab 2", false),
+            "Corvnox - Tab 2"
+        );
+        assert_eq!(
+            window_title_for("Corvnox", 2, "build", true),
+            "Corvnox - build"
+        );
     }
 }

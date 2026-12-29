@@ -11,13 +11,16 @@
 //! `initial_cols`, `initial_rows`, `title`, `scrollback_lines`,
 //! `titlebar_mode`, `opacity`, the deprecated `use_system_font` alias, and the
 //! `[font]` (`size`, `use_system`, `family`, `path`), `[ui]` (including `skin`
-//! and `[ui.modules]`) and `[theme]` tables. User-defined declarative skins
+//! and `[ui.modules]`), `[theme]` and `[clipboard]` (`osc52_write`,
+//! `osc52_read`, both default `false`) tables. User-defined declarative skins
 //! are loaded as top-level `*.toml` files from `$XDG_CONFIG_HOME/corvnox/skins`
 //! or `$HOME/.config/corvnox/skins` (see [`skin`]).
 
 use std::fmt;
 use std::path::{Path, PathBuf};
 
+mod clipboard;
+mod persist;
 pub mod reload;
 pub mod skin;
 mod theme;
@@ -25,7 +28,9 @@ mod ui;
 
 use serde::{Deserialize, Serialize};
 
+pub use clipboard::ClipboardConfig;
 pub use corvnox_skins::{ModuleId, ModuleSet, SkinDefinition, SkinId, SkinRegistry};
+pub use persist::save_atomic;
 pub use reload::{ConfigReloader, ConfigWatcher, ReloadEvent, ReloadResult};
 pub use skin::{
     DEFAULT_SKIN_NAME, build_registry, cycle_skin_name, default_skins_dir, is_valid_skin_name,
@@ -80,6 +85,9 @@ pub struct WindowConfig {
     pub theme: ThemeConfig,
     /// System font options.
     pub font: FontConfig,
+    /// Clipboard protocol policy (`[clipboard]`); OSC 52 write/read are denied
+    /// by default.
+    pub clipboard: ClipboardConfig,
     /// Deprecated top-level alias for `[font].use_system`; when present it
     /// overrides the `[font]` value.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -104,6 +112,7 @@ impl Default for WindowConfig {
             ui: UiConfig::default(),
             theme: ThemeConfig::default(),
             font: FontConfig::default(),
+            clipboard: ClipboardConfig::default(),
             use_system_font: None,
             titlebar_mode: TitlebarMode::Native,
             opacity: 1.0,

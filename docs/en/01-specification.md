@@ -5,84 +5,91 @@ English | [Español](../es/01-specification.md)
 ## RFMT layout
 
 - `src/lib.rs` — wiring and public re-exports only; `#![forbid(unsafe_code)]`.
-- `src/app/{mod.rs,state/{mod.rs,input.rs,render.rs,paint.rs,config.rs,graphics.rs,a11y.rs,ids.rs,skin.rs}}`
+- `src/app/{mod.rs,state/{mod.rs,input.rs,render.rs,paint.rs,paste_paint.rs,config.rs,events.rs,graphics.rs,a11y.rs,ids.rs,skin.rs}}`
   — winit `ApplicationHandler`, startup, window events, menu/titlebar/overlay
-  routing, frame composition, skin registry/active definition/cycling helpers,
-  config application, per-pane graphics store pumping and accessibility snapshots.
-- `src/config/{mod.rs,ui.rs,theme.rs,reload.rs,skin/{mod.rs,dto.rs,load.rs,resolve.rs}}`
-  — TOML load/validation, `[ui] skin` string + `[ui.modules]`, font/UI/titlebar
-  schema, theme presets/overrides, ~500 ms polling reload, custom skin TOML DTO
+  routing, frame composition, skin registry/cycling, config application,
+  kernel `CoreEvent` handling, paste modal painting, per-pane graphics pumping
+  and accessibility snapshots.
+- `src/config/{mod.rs,ui.rs,theme.rs,clipboard.rs,persist.rs,reload.rs,skin/{mod.rs,dto.rs,load.rs,resolve.rs}}`
+  — TOML load/validation, `[ui] skin`/`[ui.modules]`, font/UI/titlebar/theme
+  schema, `[clipboard]` policy (both switches default `false`), atomic
+  settings persistence, ~500 ms polling reload, custom skin TOML DTO
   (kitty defaults, `deny_unknown_fields`, `corvnox_skins` style parsing),
-  bounded sorted directory loader and registry name resolution with kitty fallback.
+  bounded sorted loader and registry resolution with kitty fallback.
+- `src/clipboard/{mod.rs,system.rs,osc52.rs,paste.rs}` — lazy OS clipboard with
+  1 MiB text cap, strict bounded OSC 52 base64 decode/sanitize/policy, and
+  paste risk classification (CR/LF, control chars, 256 KiB direct cap).
 - `src/gpu/{mod.rs,presenter.rs,shader.wgsl}` — wgpu instance/surface/device,
   blit pipeline, per-`ViewId` texture/bind-group cache, dirty uploads and
   alpha-mode/opacity selection.
 - `src/fonts_bridge.rs` — local `fonts` engine adapter with bitmap fallback.
 - `src/input/{mod.rs,keymap.rs,shortcuts.rs,mouse.rs,actions.rs,keys.rs}` —
-  winit → `corvnox_input` mapping, shortcuts (including `Ctrl+Alt+...` skin and
-  module bindings), overlay keys and actions; unit-tested.
+  winit → `corvnox_input` mapping, shortcuts, overlay keys and actions.
 - `src/panes/{layout,splits,focus,zoom,mod}.rs` — split layout tree, focus and
   zoom rectangles.
-- `src/ui/{chrome/{mod,geometry}.rs,menu,tabs,titlebar,selection,highlight,text,theme,overlay,palette,settings,accessibility,screen_source,mod}.rs`
+- `src/ui/{chrome/{mod,geometry}.rs,menu,tabs,titlebar,selection,highlight,text,theme,overlay,palette,paste_confirm,settings,accessibility,screen_source,mod}.rs`
   — cloneable `ChromeGeometry` holding the resolved `SkinDefinition`,
-  skin-driven titlebar hit-testing, `SkinDefinition` menu headings (matched to
-  built-in groups) + registry menu entries, tab strip, selection, theme,
-  palette, settings (registry skin cycling + module fields), overlay and
+  skin-driven titlebar hit-testing, menu headings/registry entries, tab strip,
+  selection, theme, palette, settings, paste confirmation, overlay and
   accessibility models.
-- `src/session_bridge.rs`, `src/clipboard.rs`, `src/cli.rs`, `src/error.rs`,
-  `src/main.rs`, `src/hosts/` — session bridge (including protocol replies),
-  clipboard, CLI/errors and hosts (Linux implemented; macOS/Windows skeletons).
+- `src/session_bridge.rs`, `src/cli.rs`, `src/error.rs`, `src/main.rs`,
+  `src/hosts/` — session bridge (including protocol replies), CLI
+  (`--config <path>`, `--smoke`, help/version), errors and hosts (Linux
+  implemented; macOS/Windows skeletons).
 
 ## Runtime flow
 
-1. `run`: loads config, starts polling reload, creates event loop and window.
+1. `run`: resolves `--config` or the default path, loads config, starts the
+   matching polling reloader, creates event loop and window; the path is stored
+   on `AppState` for settings persistence.
 2. `resumed`: creates window (native decorations only in `native` mode), derives
    metrics/glyphs and skin/module chrome layout, spawns the PTY session, creates
    wgpu presenter and per-pane `GraphicsStore`.
-3. Events: overlays consume keys first; shortcuts resolve to actions; menu bar
-   clicks map `MenuCommand` → `Action`; text-titlebar/menu hits are consumed
-   before terminal input; `Ime::Commit`/`Focused` go to the PTY; `Resized`
-   reconfigures swapchain, grids and graphics cell size.
+3. Events: overlays consume keys first (paste confirmation: Enter/`y` confirms,
+   Esc/`n` cancels); shortcuts resolve to actions; menu bar clicks map
+   `MenuCommand` → `Action`; titlebar/menu hits are consumed before terminal
+   input; `Ime::Commit`/`Focused` go to the PTY; `Resized` reconfigures
+   swapchain, grids and graphics cell size.
 4. `about_to_wait`: bounded pane pump; drains kernel events per pane, routes
-   `CoreEvent::Graphics` payloads into the pane's `GraphicsStore`, writes
-   protocol replies back to the PTY and marks dirty panes; every ~500 ms
-   applies valid live config (skins, modules, theme, fonts, chrome, title,
-   opacity) or logs the first reload error and keeps the last good config.
-5. `RedrawRequested`: builds per-pane `ImageLayer`s from graphics placements,
-   renders dirty panes with `corvnox-render` image composition (text/cursor on
-   top), paints menu/titlebar/tab/sidebar/status chrome and overlays, presents
+   graphics/scroll to `GraphicsStore`, handles title/cwd/bell/OSC 52/notification/
+   progress/shell-mark/hyperlink metadata, writes protocol replies to the PTY
+   and marks dirty panes; every ~500 ms applies valid live config (skins,
+   modules, theme, fonts, chrome, title, opacity) or logs the first reload
+   error and keeps the last good config. Control flow uses an ~8 ms deadline
+   only within 250 ms of PTY/input activity, otherwise the reload deadline;
+   input/redraw events wake immediately.
+5. `RedrawRequested`: builds per-pane `ImageLayer`s, renders dirty panes with
+   `corvnox-render` image composition, paints menu/titlebar/tab/sidebar/status
+   chrome (including cwd/progress/bell/note details) and overlays, presents
    cached `ViewId` views.
 
 ## Contracts and boundaries
 
 - No terminal protocol or screen state here; `session`/`kernel` own them. The
-  kernel only forwards raw bounded graphics payloads; decoding lives in
+  kernel only forwards raw bounded payloads; decoding lives in
   `corvnox-graphics`; UI profiles/geometry live in `corvnox-skins`.
 - No unsafe in this crate; winit/wgpu encapsulate platform internals.
 - Input is encoded only through `corvnox-input` via `session`.
-- Defaults: padding 10, font size 12, theme Berlin (monochrome dark; London is monochrome light), pane borders and focus ring disabled by default (`[ui] pane_border = 0`, `focus_ring = false`; `pane_border = 1+`/`focus_ring = true` enable them). Config rejects unknown keys, out-of-range values, non-`#rrggbb` colors,
-  invalid enums and syntactically invalid skin ids; reload keeps the last valid
-  config. Font `[font] family`/`path` are validated printable/bounded and
-  resolved path → family → system discovery with fallback.
-- Built-in `SkinId`/`profile` remain the base. Custom `*.toml` skins load at
-  startup from `$XDG_CONFIG_HOME/corvnox/skins` (or `$HOME/.config/corvnox/skins`),
-  sorted top-level regular files only (no recursion/symlinks), max 64 files of
-  64 KiB; DTO uses kitty defaults + `deny_unknown_fields`, style strings use
-  `corvnox_skins` `FromStr`, and `SkinDefinition::validate` bounds names,
-  labels, control chars, menu labels and geometry. Built-ins register first;
-  duplicates (including built-in names) are rejected. Invalid/duplicate files
-  are skipped with warnings; unknown runtime skin names warn and fall back to
-  `kitty`. Cycling walks registry order (built-ins then custom).
+- OSC 52 writes are denied by default; opt-in accepts only `c`/`p`, strictly
+  decodes base64 with a 1 MiB decoded cap, rejects invalid UTF-8 and strips
+  controls/bidi. Reads never leak clipboard text: no reply by default, or an
+  explicit empty selection when `osc52_read = true`.
+- Paste protection runs before the PTY regardless of bracketed paste: CR/LF,
+  control characters or payloads over 256 KiB require confirmation; safe
+  single-line text pastes directly. Hyperlinks are validated (http/https/mailto)
+  and stored bounded without auto-open.
+- Titles/labels/notifications/cwd/hyperlinks are sanitized and capped on the
+  host side; bell requests user attention; notifications stay in status/a11y,
+  never system chrome.
+- Config rejects unknown keys, out-of-range values, non-`#rrggbb` colors,
+  invalid enums and bad skin ids; reload keeps the last valid config.
+  Settings-modal commits are validated, round-tripped and written atomically
+  (sibling temp + rename, parent dirs, 0600 on Unix) only when a path is set;
+  write failures keep the last good file. Cycling shortcuts stay memory-only.
 - Accessibility tree is a pure deterministic model; AT-SPI adapter pending.
-  Settings apply in memory; persisting to `window.conf` is pending.
-- Transparency/opacity and decorations are compositor-dependent and best-effort.
+  Background PTY output while fully idle waits for the next idle wake because
+  the current winit loop has no fd-wait integration.
 
 ## Current Linux scope
 
-Tabs, splits, focus borders, TOML config/theme with live reload, built-in and
-disk-loaded custom skins with UI modules, image protocol pipeline, DPI,
-clipboard, mouse/wheel, zoom, fullscreen, shortcuts, palette, settings,
-titlebar modes, best-effort opacity, local font engine (bitmap fallback) and
-accessibility model are wired. Pending: real AT-SPI adapter, settings
-persistence, macOS/Windows backends, packaging, animation scheduling and
-startup bench.
+Tabs, splits, focus borders, TOML config/theme with live reload, `--config` and settings persistence, clipboard policy, paste protection, kernel events, built-in/disk custom skins, image pipeline, DPI, mouse/wheel, zoom, fullscreen, shortcuts, palette, settings, titlebar modes, best-effort opacity, local font engine (bitmap fallback) and accessibility model are wired. Pending: real AT-SPI adapter, fd idle PTY wake, macOS/Windows backends, packaging, animation scheduling and startup bench.

@@ -22,7 +22,7 @@ const DOUBLE_CLICK_WINDOW: Duration = Duration::from_millis(400);
 const DOUBLE_CLICK_DISTANCE: f64 = 6.0;
 
 impl AppState {
-    /// Whether the command palette or settings modal is open.
+    /// Whether the palette, settings or paste-confirmation modal is open.
     #[must_use]
     pub fn overlay_open(&self) -> bool {
         self.overlays.is_open()
@@ -45,7 +45,14 @@ impl AppState {
                 Ok(true)
             }
             OverlayOutcome::ApplyConfig(config) => {
-                self.apply_config(config)?;
+                self.apply_config(config.clone())?;
+                self.persist_config(&config);
+                self.dirty = true;
+                Ok(true)
+            }
+            OverlayOutcome::ConfirmPaste(text) => {
+                self.send_paste_text(&text)?;
+                self.dirty = true;
                 Ok(true)
             }
         }

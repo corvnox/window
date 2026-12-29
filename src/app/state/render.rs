@@ -5,7 +5,7 @@
 use std::collections::HashSet;
 use std::thread;
 
-use corvnox_render::{CellMetrics, ImageLayer, Surface};
+use corvnox_render::{CellMetrics, ImageLayer, KernelView, Surface};
 
 use crate::error::WindowError;
 use crate::gpu::{FrameView, ViewId};
@@ -166,30 +166,34 @@ impl AppState {
         let mut results: Vec<(PaneId, Surface)> = Vec::with_capacity(jobs.len());
         let parallel = should_render_in_parallel(panes.len(), jobs.len(), glyphs.is_some());
         if parallel {
-            let mut work: Vec<(PaneId, &SessionBridge, Vec<ImageLayer<'_>>)> =
+            let mut work: Vec<(PaneId, &SessionBridge, usize, Vec<ImageLayer<'_>>)> =
                 Vec::with_capacity(jobs.len());
             for id in &jobs {
                 let session = tab
                     .sessions
                     .get(id)
                     .ok_or_else(|| WindowError::Session(format!("missing pane {id}")))?;
+                let max_scroll = session.pane().terminal().screen().scrollback_len();
+                let offset = tab.scroll_offset(*id).min(max_scroll);
                 let layers = tab
                     .graphics
                     .get(id)
-                    .map(|store| image_layers(store, metrics))
+                    .map(|store| image_layers(store, metrics, offset))
                     .unwrap_or_default();
-                work.push((*id, session, layers));
+                work.push((*id, session, offset, layers));
             }
             thread::scope(|scope| -> Result<(), WindowError> {
                 let mut handles = Vec::with_capacity(work.len());
-                for (id, session, layers) in &work {
+                for (id, session, offset, layers) in &work {
                     let id = *id;
+                    let offset = *offset;
                     let terminal = session.pane().terminal();
-                    let paint = id == active_id && has_selection;
+                    let view = KernelView::from_terminal(terminal).with_scroll_offset(offset);
+                    let paint = id == active_id && has_selection && offset == 0;
                     let layers = layers.as_slice();
                     handles.push(scope.spawn(move || -> Result<(PaneId, Surface), String> {
                         let mut surface = renderer
-                            .render_themed_with_images(terminal, theme, layers)
+                            .render_frame(&view, theme, layers)
                             .map_err(|error| error.to_string())?;
                         if paint {
                             let _ = paint_selection(
@@ -221,26 +225,23 @@ impl AppState {
                     .sessions
                     .get(id)
                     .ok_or_else(|| WindowError::Session(format!("missing pane {id}")))?;
+                let max_scroll = session.pane().terminal().screen().scrollback_len();
+                let offset = tab.scroll_offset(*id).min(max_scroll);
                 let layers = tab
                     .graphics
                     .get(id)
-                    .map(|store| image_layers(store, metrics))
+                    .map(|store| image_layers(store, metrics, offset))
                     .unwrap_or_default();
+                let view =
+                    KernelView::from_terminal(session.pane().terminal()).with_scroll_offset(offset);
                 let mut surface = match glyphs.as_mut() {
-                    Some(source) => renderer.render_with_glyphs_and_images(
-                        session.pane().terminal(),
-                        theme,
-                        source,
-                        &layers,
-                    ),
-                    None => renderer.render_themed_with_images(
-                        session.pane().terminal(),
-                        theme,
-                        &layers,
-                    ),
+                    Some(source) => {
+                        renderer.render_frame_with_glyphs(&view, theme, source, &layers)
+                    }
+                    None => renderer.render_frame(&view, theme, &layers),
                 }
                 .map_err(|error| WindowError::Render(error.to_string()))?;
-                if *id == active_id && has_selection {
+                if *id == active_id && has_selection && offset == 0 {
                     let _ = paint_selection(&mut surface, metrics, &selection, selection_colors);
                 }
                 results.push((*id, surface));

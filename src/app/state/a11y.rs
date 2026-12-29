@@ -7,6 +7,7 @@ use crate::ui::ChromeGeometry;
 use crate::ui::accessibility::{A11yRect, A11ySnapshot, A11yTab, AccessibilityTree, build};
 
 use super::AppState;
+use super::events;
 
 /// Borrowed pieces needed to build an accessibility snapshot.
 pub(crate) struct A11yView<'a> {
@@ -22,6 +23,7 @@ pub(crate) struct A11yView<'a> {
     pub width: u32,
     pub height: u32,
     pub visible_rects: &'a [(PaneId, Rect)],
+    pub extra_status: Option<&'a str>,
 }
 
 pub(crate) fn status_text(cols: usize, rows: usize, panes: usize, tabs: usize) -> String {
@@ -40,14 +42,15 @@ pub(crate) fn snapshot_from(view: &A11yView<'_>) -> A11ySnapshot {
         })
         .collect();
     let content = view.chrome.content_rect(view.width, view.height);
-    let mut snapshot = A11ySnapshot::new(
-        view.title,
-        tabs,
-        status_text(view.cols, view.rows, view.pane_count, view.tabs.len()),
-    )
-    .with_active_pane(view.active_pane)
-    .with_window_bounds(A11yRect::new(0, 0, view.width, view.height))
-    .with_content_bounds(A11yRect::from(content));
+    let mut status = status_text(view.cols, view.rows, view.pane_count, view.tabs.len());
+    if let Some(extra) = view.extra_status.filter(|extra| !extra.is_empty()) {
+        status.push_str(" | ");
+        status.push_str(extra);
+    }
+    let mut snapshot = A11ySnapshot::new(view.title, tabs, status)
+        .with_active_pane(view.active_pane)
+        .with_window_bounds(A11yRect::new(0, 0, view.width, view.height))
+        .with_content_bounds(A11yRect::from(content));
     if view.chrome.tab_bar_height > 0 {
         let bar = view.chrome.tab_bar_rect(view.width, view.height);
         snapshot = snapshot.with_tab_list_bounds(A11yRect::from(bar));
@@ -91,6 +94,7 @@ impl AppState {
             .collect();
         let content = self.chrome.content_rect(size.width, size.height);
         let visible_rects = tab.layout.visible_rects(content.width, content.height);
+        let extra_status = events::a11y_details(&tab.events, active_pane_id);
         let (cols, rows) = self.grid_size();
         let view = A11yView {
             title: &title,
@@ -105,6 +109,7 @@ impl AppState {
             width: size.width,
             height: size.height,
             visible_rects: &visible_rects,
+            extra_status: extra_status.as_deref(),
         };
         snapshot_from(&view)
     }
@@ -151,6 +156,7 @@ mod tests {
             width: 800,
             height: 400,
             visible_rects: &rects,
+            extra_status: None,
         };
         let tree = build(&snapshot_from(&view));
         assert_eq!(tree.root().name(), "Corvnox Terminal - Tab 2");
@@ -182,6 +188,32 @@ mod tests {
     }
 
     #[test]
+    fn extra_status_is_appended_to_the_status_node() {
+        let chrome = chrome(TitlebarMode::Custom);
+        let rects = [(PaneId::new(1), Rect::new(0, 0, 100, 50))];
+        let view = A11yView {
+            title: "Solo",
+            tabs: &[("Tab 1", 1)],
+            active_tab: 0,
+            active_pane: 0,
+            active_pane_id: PaneId::new(1),
+            pane_count: 1,
+            cols: 80,
+            rows: 24,
+            chrome,
+            width: 100,
+            height: 50,
+            visible_rects: &rects,
+            extra_status: Some("cwd /work | exit 7"),
+        };
+        let tree = build(&snapshot_from(&view));
+        assert_eq!(
+            tree.find("status").map(|node| node.name()),
+            Some("80x24 | 1 pane | 1 tab | cwd /work | exit 7")
+        );
+    }
+
+    #[test]
     fn snapshot_without_tab_strip_and_with_tab_focus_fallback() {
         let mut chrome = chrome(TitlebarMode::Hidden);
         chrome.tab_bar_height = 0;
@@ -199,6 +231,7 @@ mod tests {
             width: 100,
             height: 50,
             visible_rects: &rects,
+            extra_status: None,
         };
         let snapshot = snapshot_from(&view);
         assert_eq!(snapshot.tab_list_bounds, None);
@@ -222,6 +255,7 @@ mod tests {
             width: 10,
             height: 10,
             visible_rects: &[],
+            extra_status: None,
         };
         let empty = build(&snapshot_from(&empty_view));
         assert!(empty.find("tab-panel").is_none());

@@ -33,24 +33,28 @@ Host de escritorio Linux (Wayland primero, X11 vía winit):
   decodifica PNG/zlib/base64 localmente con cuotas y colocaciones; los panes
   componen imágenes RGBA bajo los glifos vía `ImageLayer` de `corvnox-render`;
   las respuestas de consulta Kitty vuelven al PTY. Sin red ni crates externos.
-- Config TOML en `$XDG_CONFIG_HOME/corvnox/window.conf` o
-  `$HOME/.config/corvnox/window.conf`; defaults si falta; claves/valores/
-  colores/enums/sintaxis de skin-id inválidos se rechazan; se validan ids de
-  skins propias y `[font] family`/`path`. La recarga consulta cada ~500 ms y
-  conserva la última config válida; nombres de skin desconocidos caen a kitty.
+- Config TOML en `$XDG_CONFIG_HOME/corvnox/window.conf`,
+  `$HOME/.config/corvnox/window.conf` o `--config <path>`; defaults si falta;
+  claves/valores/colores/enums/sintaxis de skin-id inválidos se rechazan; se
+  validan ids de skins propias y `[font] family`/`path`. `[clipboard]` deniega
+  OSC 52 lectura/escritura por defecto; confirmar settings persiste
+  atómicamente en la ruta activa. La recarga consulta cada ~500 ms y conserva la
+  última config válida; nombres de skin desconocidos caen a kitty.
 - Renderer software con tema presentado en superficie `wgpu 31`; vistas
   cacheadas por pane/chrome y subida solo de panes dirty; render paralelo de
   varios panes sin glifos del sistema. Motor local `fonts` (ruta explícita,
   coincidencia por familia, descubrimiento del sistema) con fallback bitmap.
 - `SessionHost` directo por pane con shell real; salida PTY al kernel,
   respuestas, teclas, IME, foco y ratón/rueda al PTY; resize por pane; tabs,
-  splits, selección, portapapeles, zoom, fullscreen, paleta, settings, temas,
-  modelo de accesibilidad.
+  splits, selección, política de portapapeles, protección de pegado, zoom,
+  fullscreen, paleta, settings, temas, metadatos `CoreEvent` del kernel
+  (título/cwd/campana/OSC 52/notificación/progreso/marca de shell/enlaces),
+  pacing adaptativo del loop y modelo de accesibilidad.
 - `--smoke` prueba ventana + GPU + PTY + renderer (`WINDOW_SMOKE_OK frames=2`);
   verificado con las cuatro skins y con menú/estado/sidebar acoplados.
 - macOS/Windows siguen siendo esqueletos. Pendiente: adaptador AT-SPI real,
-  persistir settings a `window.conf`, backends reales macOS/Windows,
-  empaquetado, bench de arranque e imágenes animadas.
+  wake PTY por fd en reposo, backends reales macOS/Windows, empaquetado, bench
+  de arranque e imágenes animadas.
 
 ## Mapa de documentación
 

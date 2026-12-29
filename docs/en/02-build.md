@@ -57,20 +57,25 @@ the developer host; CI keeps headless unit tests.
 
 ## Tests
 
-- 134 unit tests cover input (`keys`, `keymap`, `shortcuts`, `mouse`), panes
-  (`layout`, `splits`, `focus`, `zoom`), `config` (built-in/custom skin ids,
-  custom skin TOML DTO defaults/validation/style parsing, bounded sorted
-  directory loader with warnings/symlink/oversize/cap skips, registry duplicate
-  policy and kitty fallback, module overrides, presets, titlebar, font
-  family/path, opacity), `ui` (`chrome/{geometry,tests}` with registry-resolved
-  custom geometry, `menu` skin headings/canonical custom entries, skin
-  `titlebar` definitions, `tabs`, `text`, `selection`, `screen_source`,
-  `highlight`, `theme`, `overlay`, `palette`, `settings` with registry skin
-  cycling/module rows, modern `canvas`/system-UI text, dropdowns,
-  `accessibility`), app state (selection routing/copy text, paint ids,
-  parallel-render predicate, overlay input, config application, kernel
-  graphics events through store into rendered pixels, accessibility snapshot),
-  GPU view cache/alpha-mode helpers (`presenter`) and `clipboard`.
+- 180 unit tests cover input (`keys`, `keymap`, `shortcuts`, `mouse`), panes
+  (`layout`, `splits`, `focus`, `zoom`), CLI (`--config`/`--smoke` parsing), `config`
+  (built-in/custom skin ids, custom skin TOML DTO defaults/validation/style
+  parsing, bounded sorted directory loader with warnings/symlink/oversize/cap
+  skips, registry duplicate policy and kitty fallback, module overrides,
+  presets, titlebar, font family/path, opacity, `[clipboard]` defaults/validation,
+  atomic persistence roundtrip/failure paths), `ui` (`chrome/{geometry,tests}`
+  with registry-resolved custom geometry, `menu` skin headings/canonical custom
+  entries, skin `titlebar` definitions, `tabs`, `text`, `selection`,
+  `screen_source`, `highlight`, `theme`, `overlay`/`paste_confirm` confirm-cancel
+  flow, `palette`, `settings` with registry skin cycling/module rows, modern
+  `canvas`/system-UI text, dropdowns, `accessibility`), app state (selection
+  routing/copy text, paint ids, parallel-render predicate, overlay input,
+  config application, kernel `CoreEvent` sanitization/policy/progress/shell
+  marks/hyperlinks, paste modal painting, kernel graphics events through store
+  into rendered pixels, accessibility snapshot), GPU view cache/alpha-mode
+  helpers (`presenter`), `clipboard` (OSC 52 base64/caps/UTF-8/control policy
+  and paste risk detection/cap). Persistence/paste tests use temp paths and
+  never touch the real home directory.
 - `--smoke` exercises window creation, wgpu adapter/device/surface, shell PTY,
   themed software renderer, pane/chrome multi-view presentation; expected
   output: `WINDOW_SMOKE_OK frames=2`. Verified with all four skins and with

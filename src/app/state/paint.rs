@@ -20,23 +20,25 @@ use crate::ui::{
 };
 
 use super::AppState;
+use super::events;
+use super::paste_paint;
 use super::render::PaneItem;
 
 #[derive(Clone, Copy)]
-struct Palette {
-    chrome_bg: Color,
-    fg: Color,
-    muted: Color,
-    hairline: Color,
-    panel: Color,
-    recessed: Color,
-    accent: Color,
-    select: Color,
-    shadow: Color,
-    light: bool,
+pub(super) struct Palette {
+    pub(super) chrome_bg: Color,
+    pub(super) fg: Color,
+    pub(super) muted: Color,
+    pub(super) hairline: Color,
+    pub(super) panel: Color,
+    pub(super) recessed: Color,
+    pub(super) accent: Color,
+    pub(super) select: Color,
+    pub(super) shadow: Color,
+    pub(super) light: bool,
 }
 
-fn theme_palette(theme: UiTheme) -> Palette {
+pub(super) fn theme_palette(theme: UiTheme) -> Palette {
     let ui_bg = Color::from_rgb(theme.ui_background);
     let fg = Color::from_rgb(theme.ui_foreground);
     let light = ui_bg.is_light();
@@ -120,6 +122,15 @@ impl AppState {
         for tab in &self.tabs {
             tab.title.hash(&mut hasher);
             tab.sessions.len().hash(&mut hasher);
+            tab.layout.active().hash(&mut hasher);
+            tab.events.attention().hash(&mut hasher);
+            tab.events.notification().hash(&mut hasher);
+            if let Some(pane) = tab.events.pane(tab.layout.active()) {
+                pane.cwd.hash(&mut hasher);
+                pane.progress
+                    .map(|progress| (progress.state, progress.percent))
+                    .hash(&mut hasher);
+            }
         }
         let theme = &self.config.theme;
         for value in [
@@ -150,6 +161,12 @@ impl AppState {
         if settings.is_open() {
             settings.selected().hash(&mut hasher);
             format!("{:?}", settings.draft()).hash(&mut hasher);
+        }
+        let paste = &self.overlays.paste;
+        paste.is_open().hash(&mut hasher);
+        if paste.is_open() {
+            paste.risk().hash(&mut hasher);
+            paste.preview().hash(&mut hasher);
         }
         let (cols, rows) = self.grid_size();
         cols.hash(&mut hasher);
@@ -185,6 +202,15 @@ impl AppState {
             .overlays
             .settings_open()
             .then(|| self.overlays.settings.clone());
+        let paste_state = self
+            .overlays
+            .paste_open()
+            .then(|| self.overlays.paste.clone());
+        let status_details = self
+            .tabs
+            .get(active)
+            .map(|tab| events::status_details(&tab.events, tab.layout.active()))
+            .unwrap_or_default();
         let (cols, rows) = self.grid_size();
 
         let mut canvas = Canvas::new(width, height);
@@ -275,7 +301,7 @@ impl AppState {
                     "s"
                 };
                 let tab_suffix = if tab_titles.len() == 1 { "" } else { "s" };
-                let text = format!(
+                let mut text = format!(
                     "{cols}×{rows}   •   {}{} pane{pane_suffix}   •   {}{} tab{tab_suffix}   •   {}",
                     "",
                     tab_pane_counts.get(active).copied().unwrap_or(1),
@@ -283,6 +309,10 @@ impl AppState {
                     tab_titles.len(),
                     skin.label
                 );
+                for detail in &status_details {
+                    text.push_str("   •   ");
+                    text.push_str(detail);
+                }
                 paint_status_bar(&mut canvas, &colors, &mut self.ui_small, bar, &text, scale);
             }
         }
@@ -337,13 +367,24 @@ impl AppState {
                 &settings,
                 scale,
             );
+        } else if let Some(paste) = paste_state {
+            paste_paint::paint_paste_overlay(
+                &mut canvas,
+                &colors,
+                &mut self.ui_font,
+                &mut self.ui_small,
+                width,
+                height,
+                &paste,
+                scale,
+            );
         }
         canvas
     }
 }
 
 #[derive(Clone, Copy)]
-enum Align {
+pub(super) enum Align {
     Left,
     Center,
     Right,
@@ -375,7 +416,7 @@ fn fit_text(font: &mut UiFont, text: &str, max_width: u32) -> String {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn draw_text(
+pub(super) fn draw_text(
     canvas: &mut Canvas,
     font: &mut UiFont,
     text: &str,
@@ -398,7 +439,7 @@ fn draw_text(
     canvas.text(font, &fitted, dx.max(x), y, color, max_width)
 }
 
-fn center_y(top: i32, height: u32, font: &UiFont) -> i32 {
+pub(super) fn center_y(top: i32, height: u32, font: &UiFont) -> i32 {
     top + ((height as i32 - font.height() as i32) / 2).max(0)
 }
 

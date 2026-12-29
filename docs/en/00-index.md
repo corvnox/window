@@ -31,11 +31,13 @@ Linux desktop host (Wayland first, X11 through winit):
   decodes PNG/zlib/base64 locally with quotas and placements; panes composite
   RGBA images under glyphs via `corvnox-render` `ImageLayer`; Kitty query
   replies are written back to the PTY. No network or external decode crates.
-- TOML config at `$XDG_CONFIG_HOME/corvnox/window.conf` or
-  `$HOME/.config/corvnox/window.conf`; defaults when missing; invalid values,
-  unknown keys, colors, enums and skin-id syntax rejected; custom skin ids and
-  `[font] family`/`path` selection validated. Live reload polls every ~500 ms
-  and keeps the last good config on errors; unknown skin names fall back safely.
+- TOML config at `$XDG_CONFIG_HOME/corvnox/window.conf`,
+  `$HOME/.config/corvnox/window.conf` or `--config <path>`; defaults when
+  missing; invalid values, unknown keys, colors, enums and skin-id syntax
+  rejected; custom skin ids and `[font] family`/`path` selection validated.
+  `[clipboard]` denies OSC 52 read/write by default; settings commits persist
+  atomically to the active path. Live reload polls every ~500 ms and keeps the
+  last good config on errors; unknown skin names fall back safely.
 - Software renderer with theme background/foreground/cursor presented through
   a `wgpu 31` surface and blit shader; cached per-pane/chrome views and
   dirty-pane uploads; parallel rendering for multiple dirty panes when system
@@ -43,14 +45,16 @@ Linux desktop host (Wayland first, X11 through winit):
   system discovery) with bitmap fallback.
 - Direct `SessionHost` per pane with real shell; PTY output to kernel, replies,
   keys, IME commits, focus and mouse/wheel to PTY; per-pane resize;
-  tabs/splits/layout, selection, clipboard, zoom, fullscreen, command palette,
-  settings modal, theme presets/overrides, accessibility tree model.
+  tabs/splits/layout, selection, clipboard policy, paste protection, zoom,
+  fullscreen, command palette, settings modal, theme presets/overrides,
+  kernel `CoreEvent` metadata (title/cwd/bell/OSC 52/notification/progress/
+  shell marks/hyperlinks), adaptive event-loop pacing and accessibility model.
 - `--smoke` proves window + GPU + PTY + renderer end to end
   (`WINDOW_SMOKE_OK frames=2`); verified with every skin plus menu/status/
   sidebar modules.
 - macOS/Windows remain skeletons (`src/hosts/{macos,windows}.rs`, `packaging/`).
-  Pending: real AT-SPI adapter, persisting settings to `window.conf`, real
-  macOS/Windows backends, packaging wiring, startup bench and animated images.
+  Pending: real AT-SPI adapter, fd-based idle PTY wake, real macOS/Windows
+  backends, packaging wiring, startup bench and animated images.
 
 ## Documentation map
 

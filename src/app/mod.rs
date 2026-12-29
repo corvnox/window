@@ -4,6 +4,7 @@
 
 mod state;
 
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -13,6 +14,8 @@ use winit::event::{ElementState, Ime, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::ModifiersState;
 use winit::window::{Window, WindowId};
+
+use corvnox_input::MouseButton as TerminalButton;
 
 use crate::config::{self, ConfigReloader, ConfigWatcher, ReloadEvent, TitlebarMode, WindowConfig};
 use crate::error::WindowError;
@@ -29,17 +32,27 @@ pub use state::AppState;
 /// Poll interval for the TOML configuration live reload watcher.
 const RELOAD_INTERVAL: Duration = Duration::from_millis(500);
 
+/// Short pump interval used while PTY/input activity is recent.
+const FAST_POLL_INTERVAL: Duration = Duration::from_millis(8);
+
 /// Startup options for the desktop host.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct AppOptions {
     /// Initialize window/GPU/PTY, render a frame, and exit for smoke verification.
     pub smoke: bool,
+    /// Explicit config path; uses the default path when `None`.
+    pub config: Option<PathBuf>,
 }
 
 /// Runs the desktop event loop until the window closes.
 pub fn run(options: AppOptions) -> Result<(), WindowError> {
-    let config = config::load_default().map_err(|error| WindowError::Config(error.to_string()))?;
-    let mut watcher = ConfigWatcher::from_default();
+    let config_path = options.config.clone().or_else(config::default_path);
+    let config = config::load(config_path.as_deref())
+        .map_err(|error| WindowError::Config(error.to_string()))?;
+    let mut watcher = match &config_path {
+        Some(path) => ConfigWatcher::new_at(path),
+        None => ConfigWatcher::new(),
+    };
     // Prime the fingerprint against the startup config so the first periodic
     // poll only reports real changes.
     let _ = watcher.poll();
@@ -51,6 +64,7 @@ pub fn run(options: AppOptions) -> Result<(), WindowError> {
     ));
     let mut app = Application {
         options,
+        config_path,
         config,
         instance,
         state: None,
@@ -70,6 +84,7 @@ pub fn run(options: AppOptions) -> Result<(), WindowError> {
 
 struct Application {
     options: AppOptions,
+    config_path: Option<PathBuf>,
     config: WindowConfig,
     instance: wgpu::Instance,
     state: Option<AppState>,
@@ -166,14 +181,17 @@ impl ApplicationHandler for Application {
             self.options.smoke,
             skins,
         ) {
-            Ok(state) => state,
+            Ok(mut state) => {
+                state.set_config_path(self.config_path.clone());
+                state
+            }
             Err(error) => {
                 self.fail(event_loop, error);
                 return;
             }
         };
         self.state = Some(state);
-        event_loop.set_control_flow(ControlFlow::Poll);
+        event_loop.set_control_flow(ControlFlow::WaitUntil(Instant::now()));
     }
 
     fn window_event(
@@ -322,6 +340,24 @@ impl ApplicationHandler for Application {
                 let inside = pointer_in_active_pane(state, position);
                 let grid = mouse_grid(state);
                 let events = map_mouse_wheel(delta, self.modifiers, local, grid);
+                let up = events
+                    .iter()
+                    .filter(|event| event.button == TerminalButton::WheelUp)
+                    .count() as i32;
+                let down = events
+                    .iter()
+                    .filter(|event| event.button == TerminalButton::WheelDown)
+                    .count() as i32;
+                if up + down > 0 {
+                    match state.scroll_viewport(up - down) {
+                        Ok(true) => return,
+                        Ok(false) => {}
+                        Err(error) => {
+                            self.fail(event_loop, error);
+                            return;
+                        }
+                    }
+                }
                 for event in events {
                     if let Err(error) = state.route_mouse(&event, inside) {
                         self.fail(event_loop, error);
@@ -355,8 +391,9 @@ impl ApplicationHandler for Application {
             match self.reloader.poll() {
                 ReloadEvent::Unchanged => {}
                 ReloadEvent::Applied(config) => {
+                    let unchanged = config == *state.config();
                     self.config = config.clone();
-                    if let Err(error) = state.apply_config(config) {
+                    if !unchanged && let Err(error) = state.apply_config(config) {
                         self.fail(event_loop, error);
                         return;
                     }
@@ -382,10 +419,20 @@ impl ApplicationHandler for Application {
             );
             return;
         }
-        event_loop.set_control_flow(ControlFlow::WaitUntil(
-            Instant::now() + Duration::from_millis(8),
-        ));
+        let now = Instant::now();
+        let wake = next_wake_deadline(now, self.next_reload, state.recently_active(now));
+        event_loop.set_control_flow(ControlFlow::WaitUntil(wake));
     }
+}
+
+fn next_wake_deadline(now: Instant, next_reload: Instant, active: bool) -> Instant {
+    if active {
+        let fast = now + FAST_POLL_INTERVAL;
+        if fast < next_reload {
+            return fast;
+        }
+    }
+    next_reload
 }
 
 fn mouse_grid(state: &AppState) -> MouseGrid {
@@ -407,4 +454,26 @@ fn pointer_in_active_pane(state: &AppState, position: PhysicalPosition<f64>) -> 
     state
         .active_pane_inner_rect()
         .is_some_and(|rect| rect.contains_point(position.x, position.y))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wake_schedule_is_fast_while_active_and_reload_interval_when_idle() {
+        let now = Instant::now();
+        let reload = now + Duration::from_millis(500);
+        assert_eq!(
+            next_wake_deadline(now, reload, true),
+            now + FAST_POLL_INTERVAL
+        );
+        assert_eq!(next_wake_deadline(now, reload, false), reload);
+        let soon_reload = now + Duration::from_millis(2);
+        assert_eq!(
+            next_wake_deadline(now, soon_reload, true),
+            soon_reload,
+            "an imminent reload deadline is never delayed"
+        );
+    }
 }

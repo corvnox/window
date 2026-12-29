@@ -25,5 +25,6 @@ fn run() -> Result<(), WindowError> {
     }
     window::run(AppOptions {
         smoke: options.smoke,
+        config: options.config,
     })
 }

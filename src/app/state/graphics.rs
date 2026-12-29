@@ -62,12 +62,16 @@ pub(crate) fn handle_kernel_event(
 pub(crate) fn image_layers<'a>(
     store: &'a GraphicsStore,
     metrics: CellMetrics,
+    scroll_offset: usize,
 ) -> Vec<ImageLayer<'a>> {
     let mut placements: Vec<&corvnox_graphics::Placement> = store.placements().iter().collect();
     placements.sort_by_key(|placement| placement.z);
     let cell_w = i64::from(metrics.cell_width());
     let cell_h = i64::from(metrics.cell_height());
     let padding = i64::from(metrics.padding());
+    let viewport_shift = i64::try_from(scroll_offset)
+        .unwrap_or(i64::MAX)
+        .saturating_mul(cell_h);
     let mut layers = Vec::with_capacity(placements.len());
     for placement in placements {
         if placement.cols == 0 || placement.rows == 0 {
@@ -84,6 +88,7 @@ pub(crate) fn image_layers<'a>(
             .saturating_add(i64::from(placement.x_offset));
         let dest_y = padding
             .saturating_add(i64::from(placement.row).saturating_mul(cell_h))
+            .saturating_add(viewport_shift)
             .saturating_add(i64::from(placement.y_offset));
         let dest_w = i64::from(placement.cols).saturating_mul(cell_w);
         let dest_h = i64::from(placement.rows).saturating_mul(cell_h);
@@ -169,11 +174,34 @@ mod tests {
         assert!(outcome.changed);
         store.set_cell_size(10, 20);
         let metrics = CellMetrics::new(10, 20, 4).expect("metrics");
-        let layers = image_layers(&store, metrics);
+        let layers = image_layers(&store, metrics, 0);
         assert_eq!(layers.len(), 1);
         assert_eq!((layers[0].dest_x, layers[0].dest_y), (34, 44));
         assert_eq!((layers[0].width, layers[0].height), (1, 1));
         assert_eq!(&layers[0].pixels[..4], &[255, 0, 0, 255]);
+    }
+
+    #[test]
+    fn scroll_offset_shifts_image_layers_with_viewport() {
+        let mut store = new_store();
+        let png = png_bytes();
+        let payload = format!("File=inline=1:{}", base64(&png));
+        assert!(
+            store
+                .handle(GraphicsPayload::Iterm2 {
+                    payload: payload.as_bytes(),
+                    row: 2,
+                    col: 3,
+                })
+                .changed
+        );
+        store.set_cell_size(10, 20);
+        let metrics = CellMetrics::new(10, 20, 4).expect("metrics");
+        let base = image_layers(&store, metrics, 0);
+        let scrolled = image_layers(&store, metrics, 2);
+        assert_eq!((base[0].dest_x, base[0].dest_y), (34, 44));
+        assert_eq!(scrolled[0].dest_y, 84);
+        assert_eq!(scrolled[0].dest_x, 34);
     }
 
     #[test]
@@ -246,7 +274,7 @@ mod tests {
         assert!(handle_kernel_event(&mut store, sixel_event, 10, 20).changed);
 
         let metrics = CellMetrics::new(10, 20, 4).expect("metrics");
-        let layers = image_layers(&store, metrics);
+        let layers = image_layers(&store, metrics, 0);
         assert_eq!(layers.len(), 3);
         // Stable z order keeps insertion order for equal z.
         let renderer = SoftwareRenderer::new(metrics);

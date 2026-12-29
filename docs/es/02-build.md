@@ -57,20 +57,25 @@ de desarrollo; CI mantiene tests unitarios headless.
 
 ## Pruebas
 
-- 134 tests unitarios cubren input (`keys`, `keymap`, `shortcuts`, `mouse`),
-  panes (`layout`, `splits`, `focus`, `zoom`), `config` (ids de skins
-  incorporadas/propias, DTO TOML de skin propia con defaults/validación/
-  estilos, cargador de directorio acotado y ordenado con avisos/symlink/
-  tamaño/cupo, política de duplicados y fallback kitty, overrides de módulos,
-  presets, titlebar, fuente family/path, opacidad), `ui`
-  (`chrome/{geometry,tests}` con geometría propia resuelta por registro,
-  `menu` encabezados/entradas canónicas propias, `titlebar` por definición,
-  `tabs`, `text`, `selection`, `screen_source`, `highlight`, `theme`,
-  `overlay`, `palette`, `settings` con ciclado de skins del registro/módulos,
-  `canvas`/texto del sistema, desplegables, `accessibility`), estado de app
-  (selección/copia, ids de pintura, render paralelo, overlays, aplicación de
-  config, eventos de gráficos del kernel → store → píxeles renderizados,
-  snapshot de accesibilidad), helpers GPU y portapapeles.
+- 180 tests unitarios cubren input (`keys`, `keymap`, `shortcuts`, `mouse`),
+  panes (`layout`, `splits`, `focus`, `zoom`), CLI (parseo `--config`/`--smoke`),
+  `config` (ids de skins incorporadas/propias, DTO TOML de skin propia con
+  defaults/validación/estilos, cargador de directorio acotado y ordenado con
+  avisos/symlink/tamaño/cupo, política de duplicados y fallback kitty,
+  overrides de módulos, presets, titlebar, fuente family/path, opacidad,
+  defaults/validación de `[clipboard]`, roundtrip/fallos de persistencia
+  atómica), `ui` (`chrome/{geometry,tests}` con geometría propia resuelta por
+  registro, `menu` encabezados/entradas canónicas propias, `titlebar` por
+  definición, `tabs`, `text`, `selection`, `screen_source`, `highlight`,
+  `theme`, `overlay`/`paste_confirm` flujo confirmar-cancelar, `palette`,
+  `settings` con ciclado de skins del registro/módulos, `canvas`/texto del
+  sistema, desplegables, `accessibility`), estado de app (selección/copia, ids
+  de pintura, render paralelo, overlays, aplicación de config, saneo/política/
+  progreso/marcas de shell/hipervínculos de `CoreEvent`, pintura del modal de
+  pegado, eventos de gráficos del kernel → store → píxeles renderizados,
+  snapshot de accesibilidad), helpers GPU y portapapeles (base64/caps/UTF-8/
+  controles OSC 52 y detección/tope de pegado). Las pruebas de persistencia y
+  pegado usan rutas temporales y nunca tocan el home real.
 - `--smoke` ejercita ventana, adapter/device/surface wgpu, PTY con shell,
   renderer software con tema y presentación multi-view; salida esperada:
   `WINDOW_SMOKE_OK frames=2`. Verificado con las cuatro skins y con menú,

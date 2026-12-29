@@ -5,6 +5,7 @@
 pub mod accessibility;
 pub mod overlay;
 pub mod palette;
+mod paste_confirm;
 pub mod settings;
 
 mod canvas;
@@ -31,6 +32,7 @@ pub use menu::{
 };
 pub use overlay::{OverlayOutcome, OverlayState};
 pub use palette::{COMMANDS, Command, PaletteState};
+pub use paste_confirm::PasteConfirmState;
 pub use screen_source::ScreenSource;
 pub use selection::{Selection, SelectionSource};
 pub use settings::{SettingsField, SettingsState};
