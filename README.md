@@ -99,13 +99,21 @@ Bilingual docs: [`docs/README.md`](docs/README.md), [English](docs/en/00-index.m
 
 ## History search
 **Find...** in the right-click menu, `Ctrl+Shift+F` or **Find History** in the
-command palette opens local
-case-sensitive search in the active pane. Type a query and press Enter to
-find the newest result; Enter/Up or Prev moves older, Shift+Enter/Down or
-Next moves newer. Escape or Close closes the panel. The search joins soft
-wraps, respects hard line breaks, highlights wide glyphs, and excludes the
-alternate screen. Queries are bounded to 256 UTF-8 bytes and the latest
-2048 matches are navigable (`*` indicates older matches were omitted).
+command palette opens local literal search in the active pane. Type a query
+and press Enter to find the newest result; Enter/Up, Shift+F3 or Prev moves
+older, Shift+Enter/Down, F3 or Next moves newer. Scroll the active viewport
+with the mouse wheel; visible stored matches are highlighted, with the
+current match drawn in the configured selection colors. Escape or Close closes
+the panel; Ctrl+U clears the query. Case is sensitive by default. **Case**
+(Alt+C) toggles Unicode lowercase comparison; **Word** (Alt+W) requires
+non-word boundaries (letters, numbers and underscores form words, including
+combining marks in their terminal grapheme). This is not full Unicode case
+folding, normalization or language-specific word segmentation. Options
+re-run a nonempty query; typing still waits for Enter to avoid scanning large
+histories on every keypress. The search joins soft wraps, respects hard line
+breaks, highlights wide glyphs, and excludes the alternate screen. Queries are
+bounded to 256 UTF-8 bytes and the latest 2048 matches are navigable and
+highlightable (`*` indicates older matches were omitted).
 Output or resizing invalidates coordinates; press Enter to refresh. Search
 input never goes to the PTY. Closing leaves the viewport at the last result.
 

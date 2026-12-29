@@ -5,14 +5,16 @@
 use std::collections::HashSet;
 use std::thread;
 
-use corvnox_render::{CellMetrics, ImageLayer, KernelView, Surface};
+use corvnox_kernel::Screen;
+use corvnox_render::{CellMetrics, ImageLayer, KernelView, Rgb8, Surface};
 
 use crate::effects::EffectFrame;
 use crate::error::WindowError;
 use crate::gpu::{FrameLayer, FrameView, ViewId};
 use crate::panes::{PaneId, Rect};
 use crate::session_bridge::SessionBridge;
-use crate::ui::{ScreenSource, Selection, SelectionColors, paint_selection};
+use crate::ui::search::SearchState;
+use crate::ui::{Color, ScreenSource, Selection, SelectionColors, mix, paint_selection};
 
 use super::graphics::image_layers;
 use super::ids::*;
@@ -23,6 +25,50 @@ pub(super) struct PaneItem {
     pub(super) id: PaneId,
     pub(super) inner: Rect,
     pub(super) active: bool,
+}
+
+/// Search and mouse selection are mutually exclusive. Paint the active pane
+/// from the same viewport offset as its cached kernel surface.
+#[derive(Clone, Copy)]
+struct PaneHighlight<'a> {
+    selection: Selection,
+    search: Option<&'a SearchState>,
+    active_colors: SelectionColors,
+    inactive_colors: SelectionColors,
+}
+
+impl PaneHighlight<'_> {
+    fn paint(self, surface: &mut Surface, metrics: CellMetrics, screen: &Screen, offset: usize) {
+        if let Some(search) = self.search {
+            for hit in search.highlights(screen, offset) {
+                let colors = if hit.active {
+                    self.active_colors
+                } else {
+                    self.inactive_colors
+                };
+                // Match endpoints already include the entire wide cell.
+                let _ = paint_selection(surface, metrics, &hit.selection, colors);
+            }
+        } else if self.selection.normalized().is_some() {
+            let selection = self
+                .selection
+                .expanded(&ScreenSource::with_offset(screen, offset));
+            let _ = paint_selection(surface, metrics, &selection, self.active_colors);
+        }
+    }
+}
+
+fn inactive_search_colors(background: Rgb8, selection: Rgb8) -> SelectionColors {
+    let background = mix(background, selection, 55);
+    let foreground = if Color::from_rgb(background).is_light() {
+        Rgb8::new(0, 0, 0)
+    } else {
+        Rgb8::new(255, 255, 255)
+    };
+    SelectionColors {
+        background,
+        foreground,
+    }
 }
 
 impl AppState {
@@ -41,11 +87,7 @@ impl AppState {
             (
                 active_id,
                 tab.layout.visible_rects(content.width, content.height),
-                if self.history_search.is_some() {
-                    self.search_highlight
-                } else {
-                    tab.selection_for(active_id)
-                },
+                tab.selection_for(active_id),
             )
         };
         let mut panes = Vec::with_capacity(rects.len());
@@ -146,16 +188,21 @@ impl AppState {
             render_theme,
             metrics,
             ui_theme,
+            history_search,
             ..
         } = self;
         let Some(tab) = tabs.get_mut(active_index) else {
             return Ok(rendered);
         };
         let active_id = tab.layout.active();
-        let has_selection = selection.normalized().is_some();
-        let selection_colors = SelectionColors {
-            background: ui_theme.selection_bg,
-            foreground: ui_theme.selection_fg,
+        let highlight = PaneHighlight {
+            selection,
+            search: history_search.as_ref(),
+            active_colors: SelectionColors {
+                background: ui_theme.selection_bg,
+                foreground: ui_theme.selection_fg,
+            },
+            inactive_colors: inactive_search_colors(ui_theme.background, ui_theme.selection_bg),
         };
         let metrics = *metrics;
         let renderer = *renderer;
@@ -202,21 +249,13 @@ impl AppState {
                     let offset = *offset;
                     let terminal = session.pane().terminal();
                     let view = KernelView::from_terminal(terminal).with_scroll_offset(offset);
-                    let paint = id == active_id && has_selection;
-                    let selection =
-                        selection.expanded(&ScreenSource::with_offset(terminal.screen(), offset));
                     let layers = layers.as_slice();
                     handles.push(scope.spawn(move || -> Result<(PaneId, Surface), String> {
                         let mut surface = renderer
                             .render_frame(&view, theme, layers)
                             .map_err(|error| error.to_string())?;
-                        if paint {
-                            let _ = paint_selection(
-                                &mut surface,
-                                metrics,
-                                &selection,
-                                selection_colors,
-                            );
+                        if id == active_id {
+                            highlight.paint(&mut surface, metrics, terminal.screen(), offset);
                         }
                         Ok((id, surface))
                     }));
@@ -256,10 +295,8 @@ impl AppState {
                     None => renderer.render_frame(&view, theme, &layers),
                 }
                 .map_err(|error| WindowError::Render(error.to_string()))?;
-                if *id == active_id && has_selection {
-                    let selection = selection
-                        .expanded(&ScreenSource::with_offset(session.pane().screen(), offset));
-                    let _ = paint_selection(&mut surface, metrics, &selection, selection_colors);
+                if *id == active_id {
+                    highlight.paint(&mut surface, metrics, session.pane().screen(), offset);
                 }
                 results.push((*id, surface));
             }
@@ -310,5 +347,36 @@ mod tests {
         assert!(!should_render_in_parallel(2, 2, true));
         assert!(should_render_in_parallel(2, 2, false));
         assert!(should_render_in_parallel(4, 3, false));
+    }
+    #[test]
+    fn paints_active_and_inactive_search_matches_with_distinct_colors() {
+        use crate::ui::search::SearchDirection;
+        use corvnox_kernel::{Terminal, TerminalConfig};
+
+        let mut terminal = Terminal::new(TerminalConfig::new(8, 2));
+        terminal.feed_str("x x");
+        let mut search = SearchState::default();
+        assert!(search.append("x"));
+        let _ = search.navigate(terminal.screen(), SearchDirection::Older);
+
+        let metrics = CellMetrics::new(4, 6, 1).unwrap();
+        let background = Rgb8::new(0, 0, 0);
+        let selection = Rgb8::new(255, 160, 240);
+        let inactive = inactive_search_colors(background, selection);
+        let mut surface = Surface::new(34, 14, background).unwrap();
+        let highlight = PaneHighlight {
+            selection: Selection::new(),
+            search: Some(&search),
+            active_colors: SelectionColors {
+                background: selection,
+                foreground: Rgb8::new(0, 0, 0),
+            },
+            inactive_colors: inactive,
+        };
+        highlight.paint(&mut surface, metrics, terminal.screen(), 0);
+        assert_eq!(surface.pixel(1, 1), Some(inactive.background));
+        assert_eq!(surface.pixel(5, 1), Some(background));
+        assert_eq!(surface.pixel(9, 1), Some(selection));
+        assert_ne!(inactive.background, selection);
     }
 }

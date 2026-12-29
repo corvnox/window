@@ -415,6 +415,18 @@ impl ApplicationHandler for Application {
             }
             WindowEvent::MouseWheel { delta, .. } => {
                 let position = state.cursor();
+                if state.search_open() {
+                    let lines = vertical_wheel_lines(&delta);
+                    if pointer_in_active_pane(state, position)
+                        && lines != 0.0
+                        && lines.is_finite()
+                        && let Err(error) = state.scroll_viewport_delta(lines)
+                    {
+                        self.fail(event_loop, error);
+                    }
+                    // Search owns input; never forward wheel events to the PTY.
+                    return;
+                }
                 if state.context_menu_open() {
                     state.close_context_menu();
                     return;
