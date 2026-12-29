@@ -143,15 +143,21 @@ impl ApplicationHandler for Application {
             / metrics.cell_height())
         .max(1) as u16;
         let session = match if self.options.smoke {
-            SessionBridge::spawn_command(
+            SessionBridge::spawn_command_with_colors(
                 cols,
                 rows,
                 self.config.scrollback_lines,
                 "/bin/sh",
                 &["-c", "printf 'window-smoke\\n'; sleep 2"],
+                self.config.theme.terminal_colors(),
             )
         } else {
-            SessionBridge::spawn(cols, rows, self.config.scrollback_lines)
+            SessionBridge::spawn_with_colors(
+                cols,
+                rows,
+                self.config.scrollback_lines,
+                self.config.theme.terminal_colors(),
+            )
         } {
             Ok(session) => session,
             Err(error) => {

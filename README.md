@@ -105,3 +105,17 @@ alternate screen. Queries are bounded to 256 UTF-8 bytes and the latest
 2048 matches are navigable (`*` indicates older matches were omitted).
 Output or resizing invalidates coordinates; press Enter to refresh. Search
 input never goes to the PTY. Closing leaves the viewport at the last result.
+
+## Optional terminal palettes
+Named ANSI overrides under `[theme.palette]` support all 16 standard
+colors (e.g. `blue = "#8AA9FF"`, `bright_blue = "#B3C5FF"`). Unspecified
+entries retain kernel defaults. The initial foreground, background, cursor
+and ANSI colors are passed to the existing session API for each new tab,
+split or window. Live reload updates renderer/chrome tokens immediately;
+existing PTYs retain their initial ANSI palette. Restart or open a new pane
+to see new ANSI defaults. To try the optional Dex_CS profile without
+overwriting your configuration:
+
+```sh
+cargo run --release -- --config examples/dex-cs.conf
+```

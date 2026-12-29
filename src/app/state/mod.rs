@@ -628,7 +628,12 @@ impl AppState {
     fn new_tab(&mut self) -> Result<(), WindowError> {
         let (cols, rows) = self.active_tab().active_session()?.size();
         let scrollback_lines = self.scrollback_lines;
-        let session = SessionBridge::spawn(cols, rows, scrollback_lines)?;
+        let session = SessionBridge::spawn_with_colors(
+            cols,
+            rows,
+            scrollback_lines,
+            self.config.theme.terminal_colors(),
+        )?;
         self.tabs
             .push(Tab::new(session, format!("Tab {}", self.tabs.len() + 1)));
         self.active = self.tabs.len() - 1;
@@ -655,6 +660,7 @@ impl AppState {
         let metrics = self.metrics;
         let chrome = self.chrome.clone();
         let scrollback_lines = self.scrollback_lines;
+        let colors = self.config.theme.terminal_colors();
         let content = chrome.content_rect(size.width, size.height);
         let tab = self.active_tab_mut();
         let active = tab.layout.active();
@@ -675,7 +681,7 @@ impl AppState {
             .ok_or_else(|| WindowError::Session("new pane missing from layout".to_owned()))?;
         let inner = chrome.pane_inner_rect(rect, true);
         let (cols, rows) = grid_for(metrics, inner.width, inner.height);
-        let session = SessionBridge::spawn(cols, rows, scrollback_lines)?;
+        let session = SessionBridge::spawn_with_colors(cols, rows, scrollback_lines, colors)?;
         tab.sessions.insert(new_id, session);
         tab.graphics.insert(new_id, new_store());
         for (id, rect) in rects {
