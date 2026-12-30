@@ -2,36 +2,40 @@
 
 //! History search commands, input ownership and panel geometry.
 
-use corvnox_types::CellPos;
 use winit::event::{ElementState, MouseButton};
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 
 use crate::error::WindowError;
 use crate::panes::Rect;
-use crate::ui::search::{SearchDirection, SearchState};
+use crate::ui::search::{SearchDirection, SearchOption, SearchState};
 
 use super::AppState;
 
 #[derive(Clone, Copy)]
 pub(super) struct SearchLayout {
     pub(super) panel: Rect,
-    pub(super) buttons: [Rect; 3],
+    pub(super) buttons: [Rect; 5],
+    pub(super) input_height: u32,
 }
 
 impl SearchLayout {
     pub(super) fn new(pane: Rect, scale: f64) -> Option<Self> {
         let scale = scale.clamp(1.0, 4.0);
         let width = pane.width.min((420.0 * scale).round() as u32);
-        let height = pane.height.min((78.0 * scale).round() as u32);
-        if width < 3 || height < 2 {
+        let height = pane.height.min((104.0 * scale).round() as u32);
+        if width < 3 || height < 3 {
             return None;
         }
         let x = pane.x.saturating_add(pane.width - width);
         let y = pane.y;
         let panel = Rect::new(x, y, width, height);
-        let button_y = y.saturating_add(height / 2);
-        let button_height = height - height / 2;
+        let input_height = height / 3;
+        let button_y = y.saturating_add(input_height);
+        let button_height = height / 3;
+        let option_y = button_y.saturating_add(button_height);
+        let option_height = height - input_height - button_height;
         let third = width / 3;
+        let half = width / 2;
         let buttons = [
             Rect::new(x, button_y, third, button_height),
             Rect::new(x.saturating_add(third), button_y, third, button_height),
@@ -41,8 +45,19 @@ impl SearchLayout {
                 width - third * 2,
                 button_height,
             ),
+            Rect::new(x, option_y, half, option_height),
+            Rect::new(
+                x.saturating_add(half),
+                option_y,
+                width - half,
+                option_height,
+            ),
         ];
-        Some(Self { panel, buttons })
+        Some(Self {
+            panel,
+            buttons,
+            input_height,
+        })
     }
 
     fn hit(self, x: f64, y: f64) -> Option<usize> {
@@ -69,31 +84,27 @@ impl AppState {
         self.overlays.close_all();
         self.active_tab_mut().clear_selection();
         self.history_search = Some(SearchState::default());
-        self.dirty = true;
+        self.mark_search_dirty();
     }
 
     pub(super) fn close_search(&mut self) {
         if self.history_search.take().is_some() {
-            self.clear_search_highlight();
-            self.dirty = true;
+            self.mark_search_dirty();
         }
     }
 
     pub(super) fn invalidate_search(&mut self) {
         if let Some(state) = self.history_search.as_mut() {
             state.invalidate();
-            self.clear_search_highlight();
-            self.dirty = true;
+            self.mark_search_dirty();
         }
     }
 
-    fn clear_search_highlight(&mut self) {
-        if self.search_highlight.normalized().is_some() {
-            self.search_highlight.clear();
-            let tab = self.active_tab_mut();
-            let pane = tab.layout.active();
-            tab.mark_dirty(pane);
-        }
+    fn mark_search_dirty(&mut self) {
+        let tab = self.active_tab_mut();
+        let pane = tab.layout.active();
+        tab.mark_dirty(pane);
+        self.dirty = true;
     }
 
     pub(crate) fn search_append(&mut self, text: &str) {
@@ -102,8 +113,7 @@ impl AppState {
             .as_mut()
             .is_some_and(|state| state.append(text))
         {
-            self.clear_search_highlight();
-            self.dirty = true;
+            self.mark_search_dirty();
         }
     }
 
@@ -113,22 +123,28 @@ impl AppState {
             return Ok(());
         };
         let tab = &self.tabs[active];
-        let location = search.navigate(tab.active_session()?.pane().screen(), direction);
-        self.clear_search_highlight();
-        if let Some(location) = location {
+        let offset = search.navigate(tab.active_session()?.pane().screen(), direction);
+        if let Some(offset) = offset {
             let tab = self.active_tab_mut();
             let pane = tab.layout.active();
-            tab.set_scroll_offset(pane, location.offset);
+            tab.set_scroll_offset(pane, offset);
             tab.wheel_remainders.remove(&pane);
-            tab.mark_dirty(pane);
-            self.search_highlight
-                .begin(CellPos::new(location.start.0, location.start.1));
-            self.search_highlight
-                .update(CellPos::new(location.end.0, location.end.1));
-            self.search_highlight.finish();
         }
-        self.dirty = true;
+        self.mark_search_dirty();
         self.touch_activity();
+        Ok(())
+    }
+
+    fn toggle_search_option(&mut self, option: SearchOption) -> Result<(), WindowError> {
+        let Some(search) = self.history_search.as_mut() else {
+            return Ok(());
+        };
+        search.toggle(option);
+        if search.query().is_empty() {
+            self.mark_search_dirty();
+        } else {
+            self.navigate_search(SearchDirection::Older)?;
+        }
         Ok(())
     }
 
@@ -139,13 +155,28 @@ impl AppState {
         mods: ModifiersState,
     ) -> Result<(), WindowError> {
         if mods.control_key() || mods.alt_key() || mods.super_key() {
-            if mods.control_key()
-                && mods.shift_key()
-                && !mods.alt_key()
+            if let Key::Character(value) = key
                 && !mods.super_key()
-                && matches!(key, Key::Character(value) if value.eq_ignore_ascii_case("f"))
             {
-                self.close_search();
+                if mods.control_key() && !mods.alt_key() {
+                    if mods.shift_key() && value.eq_ignore_ascii_case("f") {
+                        self.close_search();
+                    } else if !mods.shift_key()
+                        && value.eq_ignore_ascii_case("u")
+                        && self
+                            .history_search
+                            .as_mut()
+                            .is_some_and(SearchState::clear_query)
+                    {
+                        self.mark_search_dirty();
+                    }
+                } else if mods.alt_key() && !mods.control_key() && !mods.shift_key() {
+                    if value.eq_ignore_ascii_case("c") {
+                        self.toggle_search_option(SearchOption::CaseSensitive)?;
+                    } else if value.eq_ignore_ascii_case("w") {
+                        self.toggle_search_option(SearchOption::WholeWord)?;
+                    }
+                }
             }
             return Ok(());
         }
@@ -154,10 +185,13 @@ impl AppState {
             Key::Named(NamedKey::Enter) if mods.shift_key() => {
                 self.navigate_search(SearchDirection::Newer)?;
             }
+            Key::Named(NamedKey::F3) if mods.shift_key() => {
+                self.navigate_search(SearchDirection::Older)?;
+            }
             Key::Named(NamedKey::Enter | NamedKey::ArrowUp) => {
                 self.navigate_search(SearchDirection::Older)?;
             }
-            Key::Named(NamedKey::ArrowDown) => {
+            Key::Named(NamedKey::ArrowDown | NamedKey::F3) => {
                 self.navigate_search(SearchDirection::Newer)?;
             }
             Key::Named(NamedKey::Backspace) => {
@@ -166,8 +200,7 @@ impl AppState {
                     .as_mut()
                     .is_some_and(SearchState::backspace)
                 {
-                    self.clear_search_highlight();
-                    self.dirty = true;
+                    self.mark_search_dirty();
                 }
             }
             Key::Named(NamedKey::Space) => self.search_append(" "),
@@ -190,6 +223,8 @@ impl AppState {
                 Some(0) => self.navigate_search(SearchDirection::Older)?,
                 Some(1) => self.navigate_search(SearchDirection::Newer)?,
                 Some(2) => self.close_search(),
+                Some(3) => self.toggle_search_option(SearchOption::CaseSensitive)?,
+                Some(4) => self.toggle_search_option(SearchOption::WholeWord)?,
                 _ => {}
             }
         }
@@ -216,5 +251,21 @@ mod tests {
         }
         assert_eq!(layout.hit(20.0, 15.0), None);
         assert!(SearchLayout::new(Rect::new(0, 0, 0, 0), 1.0).is_none());
+    }
+    #[test]
+    fn search_options_fit_small_panes() {
+        let pane = Rect::new(10, 20, 3, 3);
+        let layout = SearchLayout::new(pane, 1.0).unwrap();
+        assert_eq!(layout.input_height, 1);
+        for (index, rect) in layout.buttons.iter().enumerate() {
+            assert!(rect.width > 0 && rect.height > 0);
+            assert!(rect.x + rect.width <= pane.x + pane.width);
+            assert!(rect.y + rect.height <= pane.y + pane.height);
+            assert_eq!(
+                layout.hit(f64::from(rect.x), f64::from(rect.y)),
+                Some(index)
+            );
+        }
+        assert!(SearchLayout::new(Rect::new(0, 0, 2, 2), 1.0).is_none());
     }
 }

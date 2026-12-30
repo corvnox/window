@@ -3,11 +3,12 @@
 //! Bounded streaming search across terminal scrollback.
 
 use std::collections::VecDeque;
+use std::ops::Range;
 
 use corvnox_kernel::{CellWidth, Screen};
 use corvnox_types::CellPos;
 
-use super::{ScreenSource, SelectionSource};
+use super::{ScreenSource, Selection, SelectionSource};
 
 pub(crate) const MAX_QUERY_BYTES: usize = 256;
 const MAX_MATCHES: usize = 2048;
@@ -20,14 +21,8 @@ pub(crate) struct SearchMatch {
     pub(crate) end: Point,
 }
 
-pub(crate) struct SearchLocation {
-    pub(crate) offset: usize,
-    pub(crate) start: Point,
-    pub(crate) end: Point,
-}
-
 impl SearchMatch {
-    pub(crate) fn locate(self, screen: &Screen) -> Option<SearchLocation> {
+    fn locate(self, screen: &Screen) -> Option<usize> {
         let size = screen.size();
         let limit = screen.scrollback_len();
         let total = limit.saturating_add(size.rows);
@@ -44,17 +39,7 @@ impl SearchMatch {
         }
 
         let desired_top = self.start.0.saturating_sub(size.rows / 2);
-        let offset = limit.saturating_sub(desired_top);
-        let top = limit - offset;
-        let start = (self.start.0 - top, self.start.1);
-
-        let end = if self.end.0 - top >= size.rows {
-            (size.rows - 1, size.cols - 1)
-        } else {
-            (self.end.0 - top, self.end.1)
-        };
-
-        Some(SearchLocation { offset, start, end })
+        Some(limit.saturating_sub(desired_top))
     }
 }
 
@@ -68,16 +53,63 @@ pub(crate) fn valid_query(query: &str) -> bool {
     !query.is_empty() && query.len() <= MAX_QUERY_BYTES && !query.chars().any(char::is_control)
 }
 
+/// Keep the original literal, case-sensitive behaviour by default.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct SearchOptions {
+    pub(crate) case_sensitive: bool,
+    pub(crate) whole_word: bool,
+}
+
+impl Default for SearchOptions {
+    fn default() -> Self {
+        Self {
+            case_sensitive: true,
+            whole_word: false,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum SearchOption {
+    CaseSensitive,
+    WholeWord,
+}
+
+/// Locale-independent Unicode lowercase comparison (not full case folding or
+/// normalization). Stream expansions without allocating temporary strings.
+fn search_chars(character: char, case_sensitive: bool) -> impl Iterator<Item = char> {
+    let lowercase = (!case_sensitive).then(|| {
+        // Greek final sigma has the same case-insensitive meaning as sigma.
+        (if character == 'ς' { 'σ' } else { character }).to_lowercase()
+    });
+    case_sensitive
+        .then_some(character)
+        .into_iter()
+        .chain(lowercase.into_iter().flatten())
+}
+
+#[derive(Clone, Copy)]
+struct Seen {
+    start: Point,
+    before_word: bool,
+}
+
 struct Matcher {
     pattern: Vec<char>,
     failure: Vec<usize>,
     matched: usize,
-    positions: VecDeque<Point>,
+    positions: VecDeque<Seen>,
+    whole_word: bool,
+    previous_word: bool,
+    pending: Option<SearchMatch>,
 }
 
 impl Matcher {
-    fn new(query: &str) -> Self {
-        let pattern: Vec<char> = query.chars().collect();
+    fn new(query: &str, options: SearchOptions) -> Self {
+        let pattern: Vec<char> = query
+            .chars()
+            .flat_map(|character| search_chars(character, options.case_sensitive))
+            .collect();
         let mut failure = vec![0; pattern.len()];
 
         for i in 1..pattern.len() {
@@ -101,20 +133,37 @@ impl Matcher {
             failure,
             matched: 0,
             positions,
+            whole_word: options.whole_word,
+            previous_word: false,
+            pending: None,
         }
     }
 
-    fn reset_line(&mut self) {
+    /// A hard line break supplies the right boundary of a pending word.
+    fn finish_line(&mut self) -> Option<SearchMatch> {
         self.matched = 0;
         self.positions.clear();
+        self.previous_word = false;
+        self.pending.take()
     }
 
-    fn push(&mut self, character: char, start: Point, end: Point) -> Option<SearchMatch> {
+    fn push(
+        &mut self,
+        character: char,
+        start: Point,
+        end: Point,
+        word: bool,
+    ) -> Option<SearchMatch> {
+        let finished = self.pending.take().filter(|_| !word);
         if self.positions.len() == self.pattern.len() {
             self.positions.pop_front();
         }
 
-        self.positions.push_back(start);
+        self.positions.push_back(Seen {
+            start,
+            before_word: self.previous_word,
+        });
+        self.previous_word = word;
 
         while self.matched > 0 && character != self.pattern[self.matched] {
             self.matched = self.failure[self.matched - 1];
@@ -125,29 +174,53 @@ impl Matcher {
         }
 
         if self.matched != self.pattern.len() {
-            return None;
+            return finished;
         }
 
         self.matched = self.failure[self.matched - 1];
 
-        Some(SearchMatch {
-            start: *self.positions.front()?,
+        let first = *self.positions.front()?;
+        let hit = SearchMatch {
+            start: first.start,
             end,
-        })
+        };
+        if self.whole_word {
+            if !first.before_word {
+                self.pending = Some(hit);
+            }
+            // Only emit a match once the next character establishes its right
+            // boundary. KMP still detects overlaps in a single pass.
+            finished
+        } else {
+            Some(hit)
+        }
     }
 }
 
-pub(crate) fn find(screen: &Screen, query: &str) -> SearchResults {
+fn find(screen: &Screen, query: &str, options: SearchOptions) -> SearchResults {
     if !valid_query(query) || screen.alt_active() {
         return SearchResults::default();
     }
 
     let size = screen.size();
     let limit = screen.scrollback_len();
-    let mut matcher = Matcher::new(query);
+    let mut matcher = Matcher::new(query, options);
     let mut recent = VecDeque::new();
     let mut total = 0usize;
     let mut previous = None;
+    let mut record = |hit: Option<SearchMatch>| {
+        if let Some(hit) = hit
+            && previous != Some(hit)
+        {
+            if recent.len() == MAX_MATCHES {
+                recent.pop_front();
+            }
+
+            recent.push_back(hit);
+            previous = Some(hit);
+            total = total.saturating_add(1);
+        }
+    };
 
     for absolute in 0..limit.saturating_add(size.rows) {
         let (offset, row) = if absolute < limit {
@@ -186,31 +259,114 @@ pub(crate) fn find(screen: &Screen, query: &str) -> SearchResults {
             };
 
             let text = source.cell_text(pos).unwrap_or(" ");
+            // A word cell contains a letter, number or underscore. Combining
+            // marks stored in the same terminal grapheme inherit that status.
+            let word = options.whole_word
+                && text
+                    .chars()
+                    .any(|character| character.is_alphanumeric() || character == '_');
 
-            for character in text.chars() {
-                if let Some(hit) = matcher.push(character, (absolute, col), (absolute, end_col))
-                    && previous != Some(hit)
-                {
-                    if recent.len() == MAX_MATCHES {
-                        recent.pop_front();
-                    }
-
-                    recent.push_back(hit);
-                    previous = Some(hit);
-                    total = total.saturating_add(1);
-                }
+            for character in text
+                .chars()
+                .flat_map(|character| search_chars(character, options.case_sensitive))
+            {
+                record(matcher.push(character, (absolute, col), (absolute, end_col), word));
             }
         }
 
         if !source.row_wrapped(row) {
-            matcher.reset_line();
+            record(matcher.finish_line());
         }
     }
+    record(matcher.finish_line());
 
     SearchResults {
         matches: recent.into_iter().collect(),
         total,
     }
+}
+
+/// A clipped, disjoint range of visible cells to paint. Active matches take
+/// precedence, so overlapping matches never repaint the same cell twice.
+pub(crate) struct SearchHighlight {
+    pub(crate) selection: Selection,
+    pub(crate) active: bool,
+}
+
+fn visible_range(hit: SearchMatch, top: usize, rows: usize, cols: usize) -> Option<Range<usize>> {
+    if rows == 0 || cols == 0 || hit.start.1 >= cols || hit.end.1 >= cols {
+        return None;
+    }
+    let bottom = top.checked_add(rows - 1)?;
+    let start = hit.start.max((top, 0));
+    let end = hit.end.min((bottom, cols - 1));
+    if start > end {
+        return None;
+    }
+    let start = (start.0 - top).checked_mul(cols)?.checked_add(start.1)?;
+    let end = (end.0 - top)
+        .checked_mul(cols)?
+        .checked_add(end.1)?
+        .checked_add(1)?;
+    Some(start..end)
+}
+
+fn highlight(range: Range<usize>, cols: usize, active: bool) -> SearchHighlight {
+    let last = range.end - 1;
+    let mut selection = Selection::new();
+    selection.begin(CellPos::new(range.start / cols, range.start % cols));
+    selection.update(CellPos::new(last / cols, last % cols));
+    selection.finish();
+    SearchHighlight { selection, active }
+}
+
+fn visible_highlights(
+    matches: &[SearchMatch],
+    current: usize,
+    top: usize,
+    rows: usize,
+    cols: usize,
+) -> Vec<SearchHighlight> {
+    let active = matches
+        .get(current)
+        .and_then(|hit| visible_range(*hit, top, rows, cols));
+    let mut ranges: Vec<Range<usize>> = Vec::new();
+    // Matches are stored in chronological (row-major start) order.
+    for (index, hit) in matches.iter().enumerate() {
+        if index == current {
+            continue;
+        }
+        let Some(range) = visible_range(*hit, top, rows, cols) else {
+            continue;
+        };
+        if let Some(last) = ranges.last_mut()
+            && range.start <= last.end
+        {
+            last.end = last.end.max(range.end);
+        } else {
+            ranges.push(range);
+        }
+    }
+    let mut highlights = Vec::with_capacity(ranges.len() + 2);
+    for range in ranges {
+        if let Some(active) = &active
+            && range.start < active.end
+            && range.end > active.start
+        {
+            if range.start < active.start {
+                highlights.push(highlight(range.start..active.start, cols, false));
+            }
+            if range.end > active.end {
+                highlights.push(highlight(active.end..range.end, cols, false));
+            }
+        } else {
+            highlights.push(highlight(range, cols, false));
+        }
+    }
+    if let Some(active) = active {
+        highlights.push(highlight(active, cols, true));
+    }
+    highlights
 }
 
 #[derive(Clone, Copy)]
@@ -222,6 +378,7 @@ pub(crate) enum SearchDirection {
 #[derive(Default)]
 pub(crate) struct SearchState {
     query: String,
+    options: SearchOptions,
     results: Option<SearchResults>,
     current: usize,
 }
@@ -229,6 +386,47 @@ pub(crate) struct SearchState {
 impl SearchState {
     pub(crate) fn query(&self) -> &str {
         &self.query
+    }
+
+    pub(crate) fn options(&self) -> SearchOptions {
+        self.options
+    }
+
+    pub(crate) fn toggle(&mut self, option: SearchOption) {
+        match option {
+            SearchOption::CaseSensitive => {
+                self.options.case_sensitive = !self.options.case_sensitive
+            }
+            SearchOption::WholeWord => self.options.whole_word = !self.options.whole_word,
+        }
+        self.invalidate();
+    }
+
+    pub(crate) fn clear_query(&mut self) -> bool {
+        if self.query.is_empty() {
+            return false;
+        }
+        self.query.clear();
+        self.invalidate();
+        true
+    }
+
+    pub(crate) fn highlights(&self, screen: &Screen, offset: usize) -> Vec<SearchHighlight> {
+        let Some(results) = &self.results else {
+            return Vec::new();
+        };
+        if screen.alt_active() {
+            return Vec::new();
+        }
+        let size = screen.size();
+        let limit = screen.scrollback_len();
+        visible_highlights(
+            &results.matches,
+            self.current,
+            limit.saturating_sub(offset),
+            size.rows,
+            size.cols,
+        )
     }
 
     pub(crate) fn invalidate(&mut self) {
@@ -262,9 +460,9 @@ impl SearchState {
         &mut self,
         screen: &Screen,
         direction: SearchDirection,
-    ) -> Option<SearchLocation> {
+    ) -> Option<usize> {
         if self.results.is_none() {
-            let results = find(screen, &self.query);
+            let results = find(screen, &self.query, self.options);
             self.current = results.matches.len().saturating_sub(1);
             self.results = Some(results);
         } else if let Some(results) = &self.results
@@ -309,6 +507,10 @@ impl SearchState {
 mod tests {
     use super::*;
     use corvnox_kernel::{Terminal, TerminalConfig};
+
+    fn find_default(screen: &Screen, query: &str) -> SearchResults {
+        find(screen, query, SearchOptions::default())
+    }
 
     #[test]
     fn search_state_navigates_and_invalidates() {
@@ -355,20 +557,19 @@ mod tests {
         let mut terminal = Terminal::new(TerminalConfig::new(8, 2));
         terminal.feed_str("old hit\r\nmiddle\r\nnew hit");
 
-        let results = find(terminal.screen(), "hit");
+        let results = find_default(terminal.screen(), "hit");
 
         assert_eq!(results.total, 2);
         assert_eq!(results.matches[0].start, (0, 4));
         assert_eq!(results.matches[1].start, (2, 4));
 
         let first = results.matches[0].locate(terminal.screen()).unwrap();
-        assert_eq!(first.offset, 1);
-        assert_eq!(first.start, (0, 4));
-        assert_eq!(first.end, (0, 6));
+        assert_eq!(first, 1);
+        assert_eq!(visible_range(results.matches[0], 0, 2, 8), Some(4..7));
 
         let last = results.matches[1].locate(terminal.screen()).unwrap();
-        assert_eq!(last.offset, 0);
-        assert_eq!(last.start, (1, 4));
+        assert_eq!(last, 0);
+        assert_eq!(visible_range(results.matches[1], 1, 2, 8), Some(12..15));
     }
 
     #[test]
@@ -376,7 +577,7 @@ mod tests {
         let mut terminal = Terminal::new(TerminalConfig::new(4, 3));
         terminal.feed_str("abcdef");
 
-        let found = find(terminal.screen(), "cde");
+        let found = find_default(terminal.screen(), "cde");
 
         assert_eq!(found.total, 1);
         assert_eq!(found.matches[0].start, (0, 2));
@@ -388,7 +589,7 @@ mod tests {
         let mut terminal = Terminal::new(TerminalConfig::new(4, 3));
         terminal.feed_str("ab\r\ncd");
 
-        assert_eq!(find(terminal.screen(), "bc").total, 0);
+        assert_eq!(find_default(terminal.screen(), "bc").total, 0);
     }
 
     #[test]
@@ -396,7 +597,7 @@ mod tests {
         let mut terminal = Terminal::new(TerminalConfig::new(8, 2));
         terminal.feed_str("A中B");
 
-        let found = find(terminal.screen(), "中");
+        let found = find_default(terminal.screen(), "中");
 
         assert_eq!(found.total, 1);
         assert_eq!(found.matches[0].start, (0, 1));
@@ -408,7 +609,7 @@ mod tests {
         let mut terminal = Terminal::new(TerminalConfig::new(8, 2));
         terminal.feed_str("aaaaa");
 
-        assert_eq!(find(terminal.screen(), "aa").total, 4);
+        assert_eq!(find_default(terminal.screen(), "aa").total, 4);
     }
 
     #[test]
@@ -422,7 +623,7 @@ mod tests {
 
         terminal.feed_str("\x1b[?1049hsecret");
 
-        assert_eq!(find(terminal.screen(), "secret").total, 0);
+        assert_eq!(find_default(terminal.screen(), "secret").total, 0);
     }
 
     #[test]
@@ -432,7 +633,7 @@ mod tests {
         let mut terminal = Terminal::new(config);
         terminal.feed_str(&"x\r\n".repeat(MAX_MATCHES + 3));
 
-        let results = find(terminal.screen(), "x");
+        let results = find_default(terminal.screen(), "x");
 
         assert_eq!(results.total, MAX_MATCHES + 3);
         assert_eq!(results.matches.len(), MAX_MATCHES);
@@ -451,5 +652,244 @@ mod tests {
         assert_eq!(search.status(), "Enter to search");
         let _ = search.navigate(terminal.screen(), SearchDirection::Older);
         assert_eq!(search.status(), "3/3");
+    }
+    #[test]
+    fn case_option_preserves_unicode_cell_coordinates() {
+        let mut terminal = Terminal::new(TerminalConfig::new(40, 2));
+        terminal.feed_str("Été ÉTÉ été");
+        assert_eq!(find_default(terminal.screen(), "été").total, 1);
+
+        let options = SearchOptions {
+            case_sensitive: false,
+            ..SearchOptions::default()
+        };
+        let found = find(terminal.screen(), "été", options);
+        assert_eq!(found.total, 3);
+        assert_eq!(found.matches[0].start, (0, 0));
+        assert_eq!(found.matches[1].start, (0, 4));
+        assert_eq!(found.matches[2].end, (0, 10));
+    }
+
+    #[test]
+    fn lowercase_expansions_keep_the_original_cell() {
+        let mut terminal = Terminal::new(TerminalConfig::new(20, 2));
+        terminal.feed_str("İ Σ σ ς");
+        let options = SearchOptions {
+            case_sensitive: false,
+            ..SearchOptions::default()
+        };
+        let expanded = find(terminal.screen(), "i\u{307}", options);
+        assert_eq!(expanded.total, 1);
+        assert_eq!(expanded.matches[0].start, (0, 0));
+        assert_eq!(expanded.matches[0].end, (0, 0));
+        assert_eq!(find(terminal.screen(), "σ", options).total, 3);
+    }
+
+    #[test]
+    fn whole_words_exclude_letters_numbers_and_underscores() {
+        let mut terminal = Terminal::new(TerminalConfig::new(60, 2));
+        terminal.feed_str("cat scatter cat_ cat2 cat. _cat cat CAT");
+        let words = SearchOptions {
+            whole_word: true,
+            ..SearchOptions::default()
+        };
+        assert_eq!(find(terminal.screen(), "cat", words).total, 3);
+        let insensitive = SearchOptions {
+            case_sensitive: false,
+            ..words
+        };
+        assert_eq!(find(terminal.screen(), "cat", insensitive).total, 4);
+    }
+
+    #[test]
+    fn whole_word_boundaries_follow_soft_wraps_and_hard_breaks() {
+        let mut wrapped = Terminal::new(TerminalConfig::new(4, 4));
+        wrapped.feed_str("xx cat catx");
+        let options = SearchOptions {
+            whole_word: true,
+            ..SearchOptions::default()
+        };
+        let found = find(wrapped.screen(), "cat", options);
+        assert_eq!(found.total, 1);
+        assert_eq!(found.matches[0].start, (0, 3));
+        assert_eq!(found.matches[0].end, (1, 1));
+        let mut hard = Terminal::new(TerminalConfig::new(8, 3));
+        hard.feed_str("cat\r\ncatx\r\ncat");
+        assert_eq!(find(hard.screen(), "cat", options).total, 2);
+    }
+
+    #[test]
+    fn word_boundaries_keep_combining_marks_and_wide_cells() {
+        let mut terminal = Terminal::new(TerminalConfig::new(20, 2));
+        terminal.feed_str("e\u{301} 中文 中");
+        let options = SearchOptions {
+            whole_word: true,
+            ..SearchOptions::default()
+        };
+        assert_eq!(find(terminal.screen(), "e", options).total, 0);
+        assert_eq!(find(terminal.screen(), "e\u{301}", options).total, 1);
+        let wide = find(terminal.screen(), "中", options);
+        assert_eq!(wide.total, 1);
+        assert_eq!(wide.matches[0].end.1, wide.matches[0].start.1 + 1);
+    }
+
+    #[test]
+    fn toggles_and_clear_invalidate_cached_matches() {
+        let mut terminal = Terminal::new(TerminalConfig::new(15, 2));
+        terminal.feed_str("A a");
+        let mut state = SearchState::default();
+        assert!(state.append("a"));
+        let _ = state.navigate(terminal.screen(), SearchDirection::Older);
+        assert_eq!(state.status(), "1/1");
+        state.toggle(SearchOption::CaseSensitive);
+        assert!(!state.options().case_sensitive);
+        assert!(state.highlights(terminal.screen(), 0).is_empty());
+        let _ = state.navigate(terminal.screen(), SearchDirection::Older);
+        assert_eq!(state.status(), "2/2");
+        state.toggle(SearchOption::WholeWord);
+        assert!(state.options().whole_word);
+        assert_eq!(state.status(), "Enter to search");
+        assert!(state.clear_query());
+        assert_eq!(state.status(), "Type to search");
+        assert!(!state.clear_query());
+    }
+
+    #[test]
+    fn visible_highlights_clip_and_prioritize_active_over_overlap() {
+        let matches = [
+            SearchMatch {
+                start: (3, 0),
+                end: (3, 1),
+            },
+            SearchMatch {
+                start: (3, 1),
+                end: (3, 2),
+            },
+            SearchMatch {
+                start: (3, 2),
+                end: (3, 3),
+            },
+            SearchMatch {
+                start: (3, 3),
+                end: (3, 4),
+            },
+        ];
+        let highlights = visible_highlights(&matches, 1, 3, 1, 5);
+        assert_eq!(highlights.len(), 3);
+        let colors: Vec<Option<bool>> = (0..5)
+            .map(|col| {
+                let found: Vec<_> = highlights
+                    .iter()
+                    .filter(|hit| hit.selection.contains(CellPos::new(0, col)))
+                    .collect();
+                assert_eq!(found.len(), 1);
+                found.first().map(|hit| hit.active)
+            })
+            .collect();
+        assert_eq!(
+            colors,
+            [
+                Some(false),
+                Some(true),
+                Some(true),
+                Some(false),
+                Some(false)
+            ]
+        );
+        assert!(visible_highlights(&matches, 1, 4, 1, 5).is_empty());
+        assert!(visible_highlights(&matches, 1, 0, 0, 0).is_empty());
+
+        let spanning = SearchMatch {
+            start: (2, 4),
+            end: (4, 1),
+        };
+        assert_eq!(visible_range(spanning, 3, 1, 5), Some(0..5));
+        assert_eq!(visible_range(spanning, 4, 1, 5), Some(0..2));
+        assert_eq!(visible_range(spanning, 2, 1, 5), Some(4..5));
+    }
+
+    #[test]
+    fn highlights_follow_manual_viewport_offsets_and_invalidation() {
+        let mut terminal = Terminal::new(TerminalConfig::new(8, 2));
+        terminal.feed_str("old x\r\nmid\r\nnew x");
+        let mut state = SearchState::default();
+        assert!(state.append("x"));
+        assert_eq!(
+            state.navigate(terminal.screen(), SearchDirection::Older),
+            Some(0)
+        );
+        let live = state.highlights(terminal.screen(), 0);
+        assert_eq!(live.len(), 1);
+        assert!(live[0].active);
+        assert!(live[0].selection.contains(CellPos::new(1, 4)));
+        let old = state.highlights(terminal.screen(), 1);
+        assert_eq!(old.len(), 1);
+        assert!(!old[0].active);
+        assert!(old[0].selection.contains(CellPos::new(0, 4)));
+        state.invalidate();
+        assert!(state.highlights(terminal.screen(), 1).is_empty());
+    }
+
+    #[test]
+    fn whole_word_search_retains_only_the_bounded_recent_results() {
+        let mut config = TerminalConfig::new(8, 2);
+        config.scrollback_lines = MAX_MATCHES + 10;
+        let mut terminal = Terminal::new(config);
+        terminal.feed_str(&"X\r\n".repeat(MAX_MATCHES + 3));
+        let options = SearchOptions {
+            whole_word: true,
+            case_sensitive: false,
+        };
+        let results = find(terminal.screen(), "x", options);
+        assert_eq!(results.total, MAX_MATCHES + 3);
+        assert_eq!(results.matches.len(), MAX_MATCHES);
+        assert_eq!(results.matches[0].start, (3, 0));
+    }
+
+    #[test]
+    fn streaming_matcher_agrees_with_naive_ascii_word_search() {
+        let alphabet = ['a', 'b', '_', ' '];
+        let word = |character: char| character.is_alphanumeric() || character == '_';
+        for length in 0..=6_usize {
+            for mut encoded in 0..alphabet.len().pow(length as u32) {
+                let text: Vec<char> = (0..length)
+                    .map(|_| {
+                        let character = alphabet[encoded % alphabet.len()];
+                        encoded /= alphabet.len();
+                        character
+                    })
+                    .collect();
+                for query in ["a", "aa", "ab", "a_", "a b", "_", " "] {
+                    let pattern: Vec<char> = query.chars().collect();
+                    let options = SearchOptions {
+                        whole_word: true,
+                        ..SearchOptions::default()
+                    };
+                    let mut matcher = Matcher::new(query, options);
+                    let mut actual: Vec<usize> = text
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(index, &character)| {
+                            matcher
+                                .push(character, (0, index), (0, index), word(character))
+                                .map(|hit| hit.start.1)
+                        })
+                        .collect();
+                    actual.extend(matcher.finish_line().map(|hit| hit.start.1));
+                    let expected: Vec<usize> = text
+                        .windows(pattern.len())
+                        .enumerate()
+                        .filter(|(index, window)| {
+                            let end = *index + pattern.len();
+                            *window == pattern.as_slice()
+                                && (*index == 0 || !word(text[*index - 1]))
+                                && (end == text.len() || !word(text[end]))
+                        })
+                        .map(|(index, _)| index)
+                        .collect();
+                    assert_eq!(actual, expected, "text={text:?}, query={query:?}");
+                }
+            }
+        }
     }
 }

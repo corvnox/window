@@ -168,6 +168,7 @@ impl AppState {
         if let Some(search) = &self.history_search {
             search.query().hash(&mut hasher);
             search.status().hash(&mut hasher);
+            search.options().hash(&mut hasher);
         }
         let palette = &self.overlays.palette;
         palette.open.hash(&mut hasher);
@@ -430,7 +431,6 @@ impl AppState {
                 panel.height as i32,
                 colors.panel,
             );
-            let half = panel.height / 2;
             let info = format!("Find: {}", search.query());
             let status = search.status();
             let status_width = self
@@ -438,7 +438,7 @@ impl AppState {
                 .measure(&status)
                 .saturating_add(8)
                 .min(panel.width / 2);
-            let y = center_y(panel.y as i32, half, &self.ui_small);
+            let y = center_y(panel.y as i32, layout.input_height, &self.ui_small);
             let _ = draw_text(
                 &mut canvas,
                 &mut self.ui_small,
@@ -459,13 +459,35 @@ impl AppState {
                 status_width.saturating_sub(4),
                 Align::Right,
             );
-            for (rect, label) in layout.buttons.iter().zip(["Prev", "Next", "Close"]) {
+            let options = search.options();
+            let case = if options.case_sensitive {
+                "Case: on"
+            } else {
+                "Case: off"
+            };
+            let word = if options.whole_word {
+                "Word: on"
+            } else {
+                "Word: off"
+            };
+            let buttons = [
+                ("Prev", false),
+                ("Next", false),
+                ("Close", false),
+                (case, options.case_sensitive),
+                (word, options.whole_word),
+            ];
+            for (rect, (label, active)) in layout.buttons.iter().zip(buttons) {
                 canvas.fill_rect(
                     rect.x as i32,
                     rect.y as i32,
                     rect.width as i32,
                     rect.height as i32,
-                    colors.recessed,
+                    if active {
+                        colors.select
+                    } else {
+                        colors.recessed
+                    },
                 );
                 let y = center_y(rect.y as i32, rect.height, &self.ui_small);
                 let _ = draw_text(
