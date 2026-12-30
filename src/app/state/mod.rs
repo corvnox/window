@@ -726,6 +726,62 @@ impl AppState {
         Ok(())
     }
 
+    fn close_exited_pane(&mut self, tab_index: usize, pane: PaneId) -> Result<(), WindowError> {
+        let Some(tab) = self.tabs.get(tab_index) else {
+            return Ok(());
+        };
+        if !tab.sessions.contains_key(&pane) {
+            return Ok(());
+        }
+        if tab.sessions.len() <= 1 {
+            if self.tabs.len() <= 1 {
+                if !self.smoke || self.smoke_seen {
+                    self.should_exit = true;
+                }
+            } else {
+                self.close_tab_at(tab_index);
+            }
+            return Ok(());
+        }
+        let size = self.window.inner_size();
+        let metrics = self.metrics;
+        let chrome = self.chrome.clone();
+        let content = chrome.content_rect(size.width, size.height);
+        let tab = &mut self.tabs[tab_index];
+        let Some(next_active) = tab.layout.close(pane) else {
+            if self.tabs.len() <= 1 {
+                if !self.smoke || self.smoke_seen {
+                    self.should_exit = true;
+                }
+            } else {
+                self.close_tab_at(tab_index);
+            }
+            return Ok(());
+        };
+        tab.sessions.remove(&pane);
+        tab.surfaces.remove(&pane);
+        tab.graphics.remove(&pane);
+        tab.scrollbacks.remove(&pane);
+        tab.wheel_remainders.remove(&pane);
+        tab.events.remove_pane(pane);
+        tab.dirty_panes.remove(&pane);
+        tab.layout
+            .set_active(next_active)
+            .map_err(|error| WindowError::Session(error.to_string()))?;
+        tab.clear_selection();
+        for (id, rect) in tab.layout.rects(content.width, content.height) {
+            let inner = chrome.pane_inner_rect(rect, id == tab.layout.active());
+            let (cols, rows) = grid_for(metrics, inner.width, inner.height);
+            if let Some(session) = tab.sessions.get_mut(&id) {
+                session.resize(cols, rows)?;
+            }
+        }
+        tab.mark_all_dirty();
+        self.touch_activity();
+        self.dirty = true;
+        Ok(())
+    }
+
     fn close_pane(&mut self) -> Result<(), WindowError> {
         let size = self.window.inner_size();
         let metrics = self.metrics;
@@ -811,8 +867,7 @@ impl AppState {
 
     /// Pumps PTY output through kernel/input for all tabs.
     pub fn pump(&mut self) -> Result<(), WindowError> {
-        let single_tab = self.tabs.len() == 1;
-        let mut exited_single = false;
+        let mut exited_by_tab: Vec<(usize, Vec<PaneId>)> = Vec::new();
         let mut changed = false;
         let mut title_changed = false;
         let mut search_changed = false;
@@ -825,16 +880,28 @@ impl AppState {
             let tabs = &mut self.tabs;
             let clipboard = &mut self.clipboard;
             let window = &self.window;
-            for (index, tab) in tabs.iter_mut().enumerate() {
+            for (tab_index, tab) in tabs.iter_mut().enumerate() {
                 let active_pane = tab.layout.active();
-                let single_pane = tab.sessions.len() == 1;
                 for store in tab.graphics.values_mut() {
                     store.set_cell_size(cell_width, cell_height);
                 }
                 for (id, session) in tab.sessions.iter_mut() {
-                    let report = session.pump()?;
+                    let report = match session.pump() {
+                        Ok(report) => report,
+                        Err(error) => {
+                            if session.pane().is_eof() || session.pane().exit_info().is_some() {
+                                match exited_by_tab.last_mut() {
+                                    Some((index, panes)) if *index == tab_index => panes.push(*id),
+                                    _ => exited_by_tab.push((tab_index, vec![*id])),
+                                }
+                                changed = true;
+                                continue;
+                            }
+                            return Err(error);
+                        }
+                    };
                     search_changed |=
-                        index == active_index && *id == active_pane && report.output_bytes > 0;
+                        tab_index == active_index && *id == active_pane && report.output_bytes > 0;
                     if report.output_bytes > 0
                         && tab.selection_pane == *id
                         && tab.selection.normalized().is_some()
@@ -921,16 +988,20 @@ impl AppState {
                             }
                         }
                     }
-                    for reply in replies {
-                        session.send_protocol_reply(&reply)?;
+                    let exited = report.exit.is_some() || session.pane().is_eof();
+                    if exited {
+                        match exited_by_tab.last_mut() {
+                            Some((index, panes)) if *index == tab_index => panes.push(*id),
+                            _ => exited_by_tab.push((tab_index, vec![*id])),
+                        }
+                    } else {
+                        for reply in replies {
+                            session.send_protocol_reply(&reply)?;
+                        }
                     }
                     if graphics_changed {
                         tab.dirty_panes.insert(*id);
                         changed = true;
-                    }
-                    if single_tab && single_pane && session.pane().is_eof() && report.exit.is_some()
-                    {
-                        exited_single = true;
                     }
                 }
             }
@@ -944,8 +1015,28 @@ impl AppState {
         for event in effect_events {
             self.emit_effect_event(&event);
         }
-        if exited_single && (!self.smoke || self.smoke_seen) {
-            self.should_exit = true;
+        for (tab_index, panes) in exited_by_tab.into_iter().rev() {
+            let Some(tab) = self.tabs.get(tab_index) else {
+                continue;
+            };
+            let all_exited = !tab.sessions.is_empty()
+                && tab
+                    .sessions
+                    .keys()
+                    .all(|pane| panes.iter().any(|exited| exited == pane));
+            if all_exited {
+                if self.tabs.len() <= 1 {
+                    if !self.smoke || self.smoke_seen {
+                        self.should_exit = true;
+                    }
+                } else {
+                    self.close_tab_at(tab_index);
+                }
+            } else {
+                for pane in panes {
+                    self.close_exited_pane(tab_index, pane)?;
+                }
+            }
         }
         if self.smoke {
             let seen = {
