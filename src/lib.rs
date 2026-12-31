@@ -22,6 +22,7 @@ pub mod input;
 pub mod panes;
 pub mod session_bridge;
 pub mod ui;
+pub mod workspace;
 
 pub use app::{AppOptions, run};
 pub use error::WindowError;
