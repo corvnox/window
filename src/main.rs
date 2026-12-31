@@ -26,5 +26,6 @@ fn run() -> Result<(), WindowError> {
     window::run(AppOptions {
         smoke: options.smoke,
         config: options.config,
+        detached_tab: options.detached_tab,
     })
 }

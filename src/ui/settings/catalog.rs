@@ -1,0 +1,60 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! Field ordering and display labels.
+
+use super::field::SettingsField;
+
+impl SettingsField {
+    /// Every editable field in display order.
+    pub const ALL: [Self; 49] = [
+        Self::CellWidth,
+        Self::CellHeight,
+        Self::Padding,
+        Self::FontSize,
+        Self::UseSystemFont,
+        Self::OpacityPercent,
+        Self::TitlebarMode,
+        Self::ThemePreset,
+        Self::InterfaceSkin,
+        Self::TitlebarModule,
+        Self::TabBarModule,
+        Self::MenuBarModule,
+        Self::StatusBarModule,
+        Self::SidebarModule,
+        Self::InitialCols,
+        Self::InitialRows,
+        Self::ScrollbackLines,
+        Self::TabBarHeight,
+        Self::PaneGap,
+        Self::PaneBorder,
+        Self::FocusBorder,
+        Self::TabWidth,
+        Self::ScrollbarMode,
+        Self::ScrollbarLineWidth,
+        Self::ScrollbarBarWidth,
+        Self::ScrollbarMargin,
+        Self::ScrollbarMinThumb,
+        Self::TabFontSize,
+        Self::TabPaddingX,
+        Self::TabPaddingY,
+        Self::BlocksEnabled,
+        Self::LinksEnabled,
+        Self::NotificationsEnabled,
+        Self::RestoreEnabled,
+        Self::QuakeEnabled,
+        Self::BroadcastEnabled,
+        Self::CopyModeEnabled,
+        Self::ProfilesEnabled,
+        Self::A11yEnabled,
+        Self::GalleryLivePreview,
+        Self::SshEnabled,
+        Self::PluginsEnabled,
+        Self::ShortcutsEnabled,
+        Self::ShellIntegrationEnabled,
+        Self::PanesPerPaneZoom,
+        Self::ExportEnabled,
+        Self::TabPinBlocksClose,
+        Self::CursorBlink,
+        Self::MotionReduced,
+    ];
+}

@@ -1,0 +1,78 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! Stable CamelCase configuration names for actions.
+
+use super::model::Action;
+
+impl Action {
+    /// Parses a stable CamelCase action name used in `window.conf`.
+    #[must_use]
+    pub fn from_name(name: &str) -> Option<Self> {
+        Some(match name {
+            "Quit" => Self::Quit,
+            "NewTab" => Self::NewTab,
+            "CloseTab" => Self::CloseTab,
+            "NextTab" => Self::NextTab,
+            "PreviousTab" => Self::PreviousTab,
+            "CopyScreen" => Self::CopyScreen,
+            "FindHistory" => Self::FindHistory,
+            "PasteClipboard" => Self::PasteClipboard,
+            "ToggleFullscreen" => Self::ToggleFullscreen,
+            "ZoomIn" => Self::ZoomIn,
+            "ZoomOut" => Self::ZoomOut,
+            "ZoomReset" => Self::ZoomReset,
+            "SplitVertical" => Self::SplitVertical,
+            "SplitHorizontal" => Self::SplitHorizontal,
+            "ClosePane" => Self::ClosePane,
+            "FocusNextPane" => Self::FocusNextPane,
+            "FocusPreviousPane" => Self::FocusPreviousPane,
+            "TogglePalette" => Self::TogglePalette,
+            "OpenSettings" => Self::OpenSettings,
+            "NextSkin" => Self::NextSkin,
+            "PreviousSkin" => Self::PreviousSkin,
+            "ToggleTitlebar" => Self::ToggleTitlebar,
+            "ToggleTabBar" => Self::ToggleTabBar,
+            "ToggleMenuBar" => Self::ToggleMenuBar,
+            "ToggleStatusBar" => Self::ToggleStatusBar,
+            "ToggleSidebar" => Self::ToggleSidebar,
+            "RenameTab" => Self::RenameTab,
+            "TogglePinTab" => Self::TogglePinTab,
+            "MoveTabLeft" => Self::MoveTabLeft,
+            "MoveTabRight" => Self::MoveTabRight,
+            "DetachTab" => Self::DetachTab,
+            "QuickTabSelector" => Self::QuickTabSelector,
+            "NextTabColor" => Self::NextTabColor,
+            "ResizePaneLeft" => Self::ResizePaneLeft,
+            "ResizePaneRight" => Self::ResizePaneRight,
+            "ResizePaneUp" => Self::ResizePaneUp,
+            "ResizePaneDown" => Self::ResizePaneDown,
+            "TogglePaneZoom" => Self::TogglePaneZoom,
+            "SaveLayout" => Self::SaveLayout,
+            "CycleSavedLayout" => Self::CycleSavedLayout,
+            "PreviousBlock" => Self::PreviousBlock,
+            "NextBlock" => Self::NextBlock,
+            "CopyBlockCommand" => Self::CopyBlockCommand,
+            "CopyBlockOutput" => Self::CopyBlockOutput,
+            "JumpBlockPrompt" => Self::JumpBlockPrompt,
+            "InstallShellIntegration" => Self::InstallShellIntegration,
+            "OpenLink" => Self::OpenLink,
+            "CopyLink" => Self::CopyLink,
+            "SearchNext" => Self::SearchNext,
+            "SearchPrevious" => Self::SearchPrevious,
+            "JumpSearchBlock" => Self::JumpSearchBlock,
+            "ToggleCopyMode" => Self::ToggleCopyMode,
+            "ToggleQuake" => Self::ToggleQuake,
+            "ToggleBroadcast" => Self::ToggleBroadcast,
+            "ExportScrollback" => Self::ExportScrollback,
+            "CycleProfile" => Self::CycleProfile,
+            "NewTabWithProfile" => Self::NewTabWithProfile,
+            "ToggleNotificationCenter" => Self::ToggleNotificationCenter,
+            "GalleryNext" => Self::GalleryNext,
+            "GalleryApply" => Self::GalleryApply,
+            "SshListProfiles" => Self::SshListProfiles,
+            "SshNextProfile" => Self::SshNextProfile,
+            "SshConnect" => Self::SshConnect,
+            _ => return None,
+        })
+    }
+}

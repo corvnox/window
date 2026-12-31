@@ -35,6 +35,9 @@ pub enum FrameLayer {
     Chrome,
 }
 
+/// Format used for uploaded view textures and offscreen scene targets.
+pub const TEXTURE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
+
 /// One pane or chrome frame positioned in window pixels.
 #[derive(Clone, Copy, Debug)]
 pub struct FrameView<'a> {
