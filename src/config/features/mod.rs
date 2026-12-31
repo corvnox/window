@@ -27,7 +27,7 @@ pub use a11y::A11yConfig;
 pub use blocks::BlocksConfig;
 pub use broadcast::BroadcastConfig;
 pub use copy_mode::CopyModeConfig;
-pub use cursor::{CursorConfig, CursorShape};
+pub use cursor::{CursorConfig, CursorShape, CursorStyle};
 pub use export::ExportConfig;
 pub use gallery::GalleryConfig;
 pub use links::LinksConfig;

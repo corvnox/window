@@ -9,6 +9,8 @@ mod metrics;
 mod options;
 
 #[cfg(test)]
+mod tests_cursor;
+#[cfg(test)]
 mod tests_fonts;
 #[cfg(test)]
 mod tests_metrics;

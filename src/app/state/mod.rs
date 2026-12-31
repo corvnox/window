@@ -7,6 +7,7 @@ mod app_state;
 mod clipboard;
 mod config;
 mod context_menu;
+mod cursor_anim;
 mod effects;
 mod events;
 mod graphics;

@@ -31,7 +31,7 @@
 
 ## Comandos
 
-Desde `/home/x/github/corvnox/window`:
+Desde la raíz del repositorio:
 
 ```sh
 cargo fmt --all -- --check

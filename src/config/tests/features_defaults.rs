@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use crate::config::{CursorShape, WindowConfig};
+use crate::config::{CursorShape, CursorStyle, WindowConfig};
 
 #[test]
 fn feature_defaults_preserve_current_behavior() {
@@ -24,5 +24,8 @@ fn feature_defaults_preserve_current_behavior() {
     assert!(!cfg.plugins.enabled);
     assert!(cfg.shortcuts.enabled && cfg.gallery.enabled);
     assert_eq!(cfg.cursor.shape, CursorShape::Block);
+    assert_eq!(cfg.cursor.style, CursorStyle::Compress);
+    assert_eq!(cfg.cursor.blink_period_ms, 1000);
+    assert!(cfg.cursor.blink);
     assert!(cfg.motion.respect_reduced_motion && !cfg.motion.reduced);
 }

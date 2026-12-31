@@ -20,7 +20,9 @@ impl AppState {
         let content = self.chrome.content_rect(size.width, size.height);
         let panes = self.pane_items(content);
         let selection = self.active_selection();
-        let rendered = self.render_pane_surfaces(&panes, selection)?;
+        let cursor_phase = self.cursor_blink_phase();
+        let force_cursor = self.cursor_animation_active();
+        let rendered = self.render_pane_surfaces(&panes, selection, cursor_phase, force_cursor)?;
         let canvas_dirty = self.ensure_chrome_canvas(size.width, size.height, &panes);
         let effect_frame = if self.gpu.has_effects() {
             let (now_ms, now_seconds) = self.effects_now();

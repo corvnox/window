@@ -23,6 +23,7 @@ pub(super) fn render_parallel(
     renderer: SoftwareRenderer,
     theme: Theme,
     highlight: PaneHighlight<'_>,
+    cursor_phase: f32,
 ) -> Result<Vec<(PaneId, Surface)>, WindowError> {
     let mut work = Vec::with_capacity(jobs.len());
     for id in jobs {
@@ -50,7 +51,7 @@ pub(super) fn render_parallel(
             let layers = layers.as_slice();
             handles.push(scope.spawn(move || -> Result<(PaneId, Surface), String> {
                 let mut surface = renderer
-                    .render_frame(&view, theme, layers)
+                    .render_frame_animated(&view, theme, layers, cursor_phase)
                     .map_err(|error| error.to_string())?;
                 if id == active_id {
                     highlight.paint(&mut surface, metrics, terminal.screen(), offset);

@@ -22,7 +22,7 @@ impl Application {
             self.fail(event_loop, error);
             return;
         }
-        if state.dirty || state.frames == 0 {
+        if state.dirty || state.frames == 0 || state.cursor_animation_active() {
             state.window.request_redraw();
         }
         let now = Instant::now();
@@ -62,7 +62,7 @@ impl Application {
         }
         let now = Instant::now();
         let base_wake = next_wake_deadline(now, self.next_reload, state.recently_active(now));
-        let (wake, redraw) = next_effects_wake(now, base_wake, state.effects_deadline());
+        let (wake, redraw) = next_effects_wake(now, base_wake, state.animation_deadline());
         if redraw {
             state.window.request_redraw();
         }
