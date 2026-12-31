@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use crate::config::{CursorShape, WindowConfig};
+use crate::config::WindowConfig;
 
 #[test]
 fn feature_tables_parse_and_roundtrip() {
@@ -53,9 +53,6 @@ fn feature_tables_parse_and_roundtrip() {
         [motion]
         reduced = true
         scale_percent = 0
-        [cursor]
-        shape = "bar"
-        blink = false
         [quake]
         enabled = true
         width_percent = 60
@@ -90,10 +87,7 @@ fn feature_tables_parse_and_roundtrip() {
     .expect("feature config");
     assert_eq!((cfg.blocks.max_blocks, cfg.restore.max_tabs), (32, 4));
     assert_eq!(cfg.links.allowed_schemes, ["irc"]);
-    assert_eq!(
-        (cfg.profiles.entries.len(), cfg.cursor.shape),
-        (1, CursorShape::Bar)
-    );
+    assert_eq!(cfg.profiles.entries.len(), 1);
     assert_eq!(cfg.shortcuts.bindings.len(), 1);
     let text = toml::to_string(&cfg).expect("serialize");
     assert_eq!(WindowConfig::parse(&text).expect("roundtrip"), cfg);

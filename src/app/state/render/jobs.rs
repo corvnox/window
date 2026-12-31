@@ -14,6 +14,7 @@ pub(super) fn collect_dirty_jobs(
     tab: &Tab,
     panes: &[PaneItem],
     metrics: CellMetrics,
+    force_all: bool,
 ) -> Vec<PaneId> {
     let mut jobs = Vec::new();
     for pane in panes {
@@ -22,7 +23,8 @@ pub(super) fn collect_dirty_jobs(
             .surfaces
             .get(&pane.id)
             .is_some_and(|surface| !surface_matches(surface, tab, pane.id, metrics));
-        if tab.surfaces_dirty || tab.dirty_panes.contains(&pane.id) || missing || stale {
+        if force_all || tab.surfaces_dirty || tab.dirty_panes.contains(&pane.id) || missing || stale
+        {
             jobs.push(pane.id);
         }
     }

@@ -39,9 +39,9 @@ pub use effects::{EffectsConfig, is_valid_shader_name};
 pub use error::ConfigError;
 pub use features::{
     A11yConfig, BlocksConfig, BroadcastConfig, CopyModeConfig, CursorConfig, CursorShape,
-    ExportConfig, GalleryConfig, LinksConfig, MotionConfig, NotificationsConfig, PanesConfig,
-    PluginsConfig, ProfileEntryConfig, ProfilesConfig, QuakeConfig, RestoreConfig, SearchConfig,
-    ShellIntegrationConfig, ShortcutBindingConfig, ShortcutsConfig, SshPanelConfig,
+    CursorStyle, ExportConfig, GalleryConfig, LinksConfig, MotionConfig, NotificationsConfig,
+    PanesConfig, PluginsConfig, ProfileEntryConfig, ProfilesConfig, QuakeConfig, RestoreConfig,
+    SearchConfig, ShellIntegrationConfig, ShortcutBindingConfig, ShortcutsConfig, SshPanelConfig,
     TabBehaviorConfig,
 };
 pub use hex::parse_hex_color;

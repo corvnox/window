@@ -22,6 +22,8 @@ impl AppState {
         &mut self,
         panes: &[PaneItem],
         selection: Selection,
+        cursor_phase: f32,
+        force_cursor: bool,
     ) -> Result<HashSet<PaneId>, WindowError> {
         let mut rendered = HashSet::new();
         if panes.is_empty() {
@@ -54,17 +56,34 @@ impl AppState {
         let metrics = *metrics;
         let renderer = *renderer;
         let theme = *render_theme;
-        let jobs = collect_dirty_jobs(tab, panes, metrics);
+        let jobs = collect_dirty_jobs(tab, panes, metrics, force_cursor);
         if jobs.is_empty() {
             tab.surfaces_dirty = false;
             tab.dirty_panes.clear();
             return Ok(rendered);
         }
         let results = if should_render_in_parallel(panes.len(), jobs.len(), glyphs.is_some()) {
-            render_parallel(tab, &jobs, active_id, metrics, renderer, theme, highlight)?
+            render_parallel(
+                tab,
+                &jobs,
+                active_id,
+                metrics,
+                renderer,
+                theme,
+                highlight,
+                cursor_phase,
+            )?
         } else {
             render_serial(
-                tab, &jobs, active_id, metrics, renderer, theme, highlight, glyphs,
+                tab,
+                &jobs,
+                active_id,
+                metrics,
+                renderer,
+                theme,
+                highlight,
+                glyphs,
+                cursor_phase,
             )?
         };
         for (id, surface) in results {

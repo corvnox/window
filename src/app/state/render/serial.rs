@@ -23,6 +23,7 @@ pub(super) fn render_serial(
     theme: Theme,
     highlight: PaneHighlight<'_>,
     glyphs: &mut Option<WindowGlyphs>,
+    cursor_phase: f32,
 ) -> Result<Vec<(PaneId, Surface)>, WindowError> {
     let mut results = Vec::with_capacity(jobs.len());
     for id in jobs {
@@ -39,8 +40,14 @@ pub(super) fn render_serial(
             .unwrap_or_default();
         let view = KernelView::from_terminal(session.pane().terminal()).with_scroll_offset(offset);
         let mut surface = match glyphs.as_mut() {
-            Some(source) => renderer.render_frame_with_glyphs(&view, theme, source, &layers),
-            None => renderer.render_frame(&view, theme, &layers),
+            Some(source) => renderer.render_frame_with_glyphs_animated(
+                &view,
+                theme,
+                source,
+                &layers,
+                cursor_phase,
+            ),
+            None => renderer.render_frame_animated(&view, theme, &layers, cursor_phase),
         }
         .map_err(|error| WindowError::Render(error.to_string()))?;
         if *id == active_id {

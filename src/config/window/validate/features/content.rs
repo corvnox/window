@@ -59,5 +59,11 @@ pub(super) fn validate(config: &WindowConfig) -> Result<(), ConfigError> {
         0,
         100,
     )?;
+    range(
+        "cursor.blink_period_ms",
+        i64::from(config.cursor.blink_period_ms),
+        200,
+        5000,
+    )?;
     Ok(())
 }

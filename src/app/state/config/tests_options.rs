@@ -2,7 +2,7 @@
 
 //! Chrome geometry and render option toggle tests.
 
-use corvnox_render::{CellMetrics, RenderOptions, SoftwareRenderer};
+use corvnox_render::{CellMetrics, CursorBlink, RenderOptions, SoftwareRenderer};
 
 use crate::config::{FontConfig, TitlebarMode, UiConfig, WindowConfig};
 use crate::ui::ChromeGeometry;
@@ -47,6 +47,7 @@ fn render_options_track_ui_rendering_toggles() {
             box_drawing: true,
             block_elements: true,
             braille: true,
+            cursor_blink: CursorBlink::Compress,
         }
     );
     config.ui.rendering.prefer_font = true;
@@ -60,6 +61,7 @@ fn render_options_track_ui_rendering_toggles() {
             box_drawing: false,
             block_elements: false,
             braille: false,
+            cursor_blink: CursorBlink::Compress,
         }
     );
     let renderer = SoftwareRenderer::with_options(CellMetrics::DEFAULT, render_options(&config));

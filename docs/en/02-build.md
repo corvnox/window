@@ -31,7 +31,7 @@ English | [Español](../es/02-build.md)
 
 ## Commands
 
-From `/home/x/github/corvnox/window`:
+From the repository root:
 
 ```sh
 cargo fmt --all -- --check
